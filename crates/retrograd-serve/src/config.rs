@@ -549,8 +549,9 @@ mod tests {
             "history_dir = \"state\"\nrepin_every = 512",
             "placement = \"host\"\ndevice_cache = \"1GiB\"\nhistory_dir = \"state\"\nrepin_every = 0",
         ] {
-            let parsed = config(&format!("model = \"/dev/null\"\n[experts]\n{section}\n")).unwrap();
-            let error = parsed.experts.history().unwrap_err().to_string();
+            let error = config(&format!("model = \"/dev/null\"\n[experts]\n{section}\n"))
+                .unwrap_err()
+                .to_string();
             assert!(error.contains("experts.repin_every"), "{section}: {error}");
         }
 
