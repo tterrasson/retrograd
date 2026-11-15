@@ -217,8 +217,7 @@ impl std::ops::Deref for ValidatedKernel {
 }
 
 pub fn validate(k: &Kernel) -> Result<(), ValidateError> {
-    for arg_idx in 0..k.args.len() {
-        let arg = &k.args[arg_idx];
+    for (arg_idx, arg) in k.args.iter().enumerate() {
         // F16 is readable **and** writable since F4: it
         // is a memory element type, and lowering narrows at the store the way
         // it already widened at the load. `BF16`, `I32`, `U32` and `Bool` stay
