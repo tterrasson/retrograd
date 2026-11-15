@@ -18,7 +18,8 @@ mod score;
 mod step;
 
 pub use experts::{
-    EngineOptions, ExpertBanks, ExpertRouteBank, ExpertRouteCounts, read_expert_banks,
+    EngineOptions, ExpertBanks, ExpertCacheOp, ExpertRouteBank, ExpertRouteCounts,
+    read_expert_banks,
 };
 
 pub use adapter::AdapterRowsInfo;

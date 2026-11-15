@@ -286,6 +286,11 @@ pub struct ExpertCacheGroupStats {
     pub n_layers: i32,
     pub n_expert: i32,
     pub device_bytes: u64,
+    /// Slots currently pinned.
+    pub n_pinned: i32,
+    /// Pins that leave every request the slot path admits a victim outside
+    /// them. More are accepted, and revoked under load.
+    pub pin_limit: i32,
 }
 
 /// Read-only counters of an engine context's MoE expert device cache, monotonic
@@ -298,6 +303,10 @@ pub struct ExpertCacheStats {
     pub large: ExpertCachePathStats,
     /// Experts copied from the cache for large batches.
     pub copy: ExpertCachePathStats,
+    /// Pin and prewarm: hits were already resident, misses were uploaded.
+    pub pin: ExpertCachePathStats,
+    /// Pins evicted because a request found no other victim.
+    pub pin_revoked: u64,
     pub groups: Vec<ExpertCacheGroupStats>,
 }
 

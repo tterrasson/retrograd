@@ -2070,6 +2070,15 @@
               "null"
             ]
           },
+          "repin_every": {
+            "description": "Pin the hottest experts in the device cache, seeded from the history\nand revised every N decoded rows. Requires `history_dir`.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "route_sample_every": {
             "description": "Count one micro-batch in N when history is enabled.",
             "format": "int32",

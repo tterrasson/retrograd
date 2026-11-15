@@ -264,6 +264,7 @@ pub(crate) fn serving_of(config: &retrograd_config::RunConfig) -> ServingSpec {
                         .experts
                         .route_sample_every
                         .unwrap_or(DEFAULT_ROUTE_SAMPLE_EVERY),
+                    repin_every: serving.experts.repin_every,
                 })
         }),
     }

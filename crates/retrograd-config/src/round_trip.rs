@@ -118,6 +118,7 @@ const KEYS: &[&str] = &[
     "serving.experts.history_dir",
     "serving.experts.host_layers",
     "serving.experts.placement",
+    "serving.experts.repin_every",
     "serving.experts.route_sample_every",
     "trainable.biases",
     "trainable.layers",
@@ -470,6 +471,7 @@ fn exhaustive_document() -> ConfigDocument {
                 device_cache: Some(toml::Value::String("6GiB".to_string())),
                 history_dir: Some("state/experts".into()),
                 route_sample_every: Some(4),
+                repin_every: Some(512),
             },
         }),
     }

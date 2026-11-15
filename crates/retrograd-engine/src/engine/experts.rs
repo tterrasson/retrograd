@@ -149,6 +149,8 @@ impl super::Engine {
             small: path(stats.small),
             large: path(stats.large),
             copy: path(stats.copy),
+            pin: path(stats.pin),
+            pin_revoked: stats.pin_revoked,
             groups: stats.groups[..n_groups]
                 .iter()
                 .map(|group| ExpertCacheGroupStats {
@@ -156,6 +158,8 @@ impl super::Engine {
                     n_layers: group.n_layers,
                     n_expert: group.n_expert,
                     device_bytes: group.device_bytes,
+                    n_pinned: group.n_pinned,
+                    pin_limit: group.pin_limit,
                 })
                 .collect(),
         })
@@ -249,5 +253,75 @@ impl super::Engine {
             return Err(EngineError::Runtime(ffi::last_error()));
         }
         Ok(())
+    }
+}
+
+/// What a pin, unpin or prewarm call does to the experts it names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExpertCacheOp {
+    /// Make resident and pin: a revocable preference, never a reservation.
+    Pin,
+    /// Release a pin; the expert stays resident while nothing evicts it.
+    Unpin,
+    /// Make resident without pinning.
+    Prewarm,
+}
+
+impl super::Engine {
+    /// The index, in [`ExpertCacheStats::groups`], of the cache group holding
+    /// `layer`; `None` when the layer is not cached.
+    pub fn expert_cache_group(&self, layer: u32) -> Result<Option<usize>, EngineError> {
+        let mut group = -1_i32;
+        // SAFETY: the engine is live and `group` is a valid out-pointer.
+        let code = unsafe {
+            ffi::retro_engine_expert_cache_layer_group(self.raw.as_ptr(), layer, &mut group)
+        };
+        if code != 0 {
+            return Err(EngineError::Runtime(ffi::last_error()));
+        }
+        // A negative group is the runtime's "not cached".
+        Ok(usize::try_from(group).ok())
+    }
+
+    /// Applies `op` to the experts of `layer`, between two decodes. Pin and
+    /// prewarm stop at the first expert that finds no slot outside the pins
+    /// and return how many are resident; unpin returns how many were pinned.
+    /// None of them changes what the model computes.
+    pub fn expert_cache_apply(
+        &mut self,
+        op: ExpertCacheOp,
+        layer: u32,
+        experts: &[u32],
+    ) -> Result<usize, EngineError> {
+        let ids = experts
+            .iter()
+            .map(|&expert| {
+                i32::try_from(expert).map_err(|_| {
+                    EngineError::InvalidArgument(format!("expert id {expert} is out of range"))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let call = match op {
+            ExpertCacheOp::Pin => ffi::retro_engine_expert_pin,
+            ExpertCacheOp::Unpin => ffi::retro_engine_expert_unpin,
+            ExpertCacheOp::Prewarm => ffi::retro_engine_expert_prewarm,
+        };
+        let mut count = 0_usize;
+        // SAFETY: the engine is exclusively borrowed and `ids` holds `ids.len()`
+        // readable entries for the duration of the call.
+        let code = unsafe {
+            call(
+                self.raw.as_ptr(),
+                layer,
+                ids.as_ptr(),
+                ids.len(),
+                &mut count,
+            )
+        };
+        match code {
+            0 => Ok(count),
+            -2 => Err(EngineError::InvalidArgument(ffi::last_error())),
+            _ => Err(EngineError::Runtime(ffi::last_error())),
+        }
     }
 }

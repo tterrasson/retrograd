@@ -1148,6 +1148,8 @@ pub struct RetroExpertCacheGroup {
     pub n_layers: i32,
     pub n_expert: i32,
     pub device_bytes: u64,
+    pub n_pinned: i32,
+    pub pin_limit: i32,
 }
 
 /// Mirror of `retro_expert_cache_stats`.
@@ -1165,6 +1167,8 @@ pub struct RetroExpertCacheStats {
     pub small: RetroExpertCachePathStats,
     pub large: RetroExpertCachePathStats,
     pub copy: RetroExpertCachePathStats,
+    pub pin: RetroExpertCachePathStats,
+    pub pin_revoked: u64,
     pub n_groups: i32,
     pub groups: [RetroExpertCacheGroup; EXPERT_CACHE_MAX_GROUPS],
 }
@@ -2307,6 +2311,34 @@ unsafe extern "C" {
     pub fn retro_engine_expert_route_paths(engine: *mut RetroEngine, out: *mut u64) -> c_int;
     pub fn retro_engine_expert_route_reset(engine: *mut RetroEngine) -> c_int;
 
+    /// Mirrors of the revocable pin calls of `retro_lora_train.h`.
+    pub fn retro_engine_expert_cache_layer_group(
+        engine: *mut RetroEngine,
+        layer: u32,
+        out_group: *mut i32,
+    ) -> c_int;
+    pub fn retro_engine_expert_pin(
+        engine: *mut RetroEngine,
+        layer: u32,
+        experts: *const i32,
+        n: usize,
+        out_count: *mut usize,
+    ) -> c_int;
+    pub fn retro_engine_expert_unpin(
+        engine: *mut RetroEngine,
+        layer: u32,
+        experts: *const i32,
+        n: usize,
+        out_count: *mut usize,
+    ) -> c_int;
+    pub fn retro_engine_expert_prewarm(
+        engine: *mut RetroEngine,
+        layer: u32,
+        experts: *const i32,
+        n: usize,
+        out_count: *mut usize,
+    ) -> c_int;
+
     /// Mirror of `retro_engine_model_fingerprint`.
     pub fn retro_engine_model_fingerprint(
         engine: *mut RetroEngine,
@@ -2917,11 +2949,15 @@ mod contract_tests {
         assert_eq!(size_of::<RetroExpertBankDesc>(), 272);
         assert_eq!(offset_of!(RetroExpertBankDesc, role), 4);
         assert_eq!(offset_of!(RetroExpertBankDesc, tensor), 24);
-        assert_eq!(size_of::<RetroExpertCacheGroup>(), 24);
+        assert_eq!(size_of::<RetroExpertCacheGroup>(), 32);
         assert_eq!(offset_of!(RetroExpertCacheGroup, device_bytes), 16);
-        assert_eq!(size_of::<RetroExpertCacheStats>(), 464);
-        assert_eq!(offset_of!(RetroExpertCacheStats, n_groups), 72);
-        assert_eq!(offset_of!(RetroExpertCacheStats, groups), 80);
+        assert_eq!(offset_of!(RetroExpertCacheGroup, n_pinned), 24);
+        assert_eq!(offset_of!(RetroExpertCacheGroup, pin_limit), 28);
+        assert_eq!(size_of::<RetroExpertCacheStats>(), 624);
+        assert_eq!(offset_of!(RetroExpertCacheStats, pin), 72);
+        assert_eq!(offset_of!(RetroExpertCacheStats, pin_revoked), 96);
+        assert_eq!(offset_of!(RetroExpertCacheStats, n_groups), 104);
+        assert_eq!(offset_of!(RetroExpertCacheStats, groups), 112);
 
         // These introspection structs are caller-allocated C values, so their
         // layout is part of the ABI. The fixed name arrays remain at the end so

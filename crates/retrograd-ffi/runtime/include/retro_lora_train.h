@@ -830,11 +830,16 @@ typedef struct retro_expert_cache_group {
     int32_t  n_layers;
     int32_t  n_expert;
     uint64_t device_bytes;
+    int32_t  n_pinned;  // slots currently pinned
+    int32_t  pin_limit; // pins that leave every admitted request a victim outside them
 } retro_expert_cache_group;
 typedef struct retro_expert_cache_stats {
     struct { uint64_t hits; uint64_t misses; uint64_t bytes; } small;
     struct { uint64_t hits; uint64_t misses; uint64_t bytes; } large;
     struct { uint64_t hits; uint64_t misses; uint64_t bytes; } copy;
+    // pin and prewarm: hits = already resident, misses = uploaded
+    struct { uint64_t hits; uint64_t misses; uint64_t bytes; } pin;
+    uint64_t pin_revoked; // pins evicted because a request found no other victim
     int32_t n_groups;
     retro_expert_cache_group groups[RETRO_EXPERT_CACHE_MAX_GROUPS];
 } retro_expert_cache_stats;
@@ -2786,6 +2791,19 @@ int retro_engine_expert_banks(
 // Read-only counters of the engine context's MoE expert device cache, zeroed
 // when the context was built without one.
 int retro_engine_expert_stats(retro_engine * engine, retro_expert_cache_stats * out_stats);
+
+// Revocable pins of the MoE expert device cache, between decodes. A pin is a
+// preference: a request that finds no unpinned victim evicts the coldest pin
+// outside it, so pins never change what is computed. `out_group` is the index
+// of the layer's group in retro_expert_cache_stats::groups, -1 when the layer
+// is not cached. pin and prewarm make experts resident (prewarm without
+// pinning), stopping at the first that finds no slot outside the pins; their
+// `out_count` is how many are resident, unpin's how many were pinned. -2 for a
+// layer without cache or an expert id out of range.
+int retro_engine_expert_cache_layer_group(retro_engine * engine, uint32_t layer, int32_t * out_group);
+int retro_engine_expert_pin(retro_engine * engine, uint32_t layer, const int32_t * experts, size_t n, size_t * out_count);
+int retro_engine_expert_unpin(retro_engine * engine, uint32_t layer, const int32_t * experts, size_t n, size_t * out_count);
+int retro_engine_expert_prewarm(retro_engine * engine, uint32_t layer, const int32_t * experts, size_t n, size_t * out_count);
 
 // 0 disables telemetry; otherwise collect one in every sample_every micro-batches.
 int retro_engine_expert_route_enable(retro_engine * engine, uint32_t sample_every);

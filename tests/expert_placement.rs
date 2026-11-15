@@ -363,8 +363,13 @@ fn route_probe(engine: &mut Engine, prompt_len: usize) -> Vec<(i32, u32)> {
     let mut token = output.row(0).token;
     let mut result = vec![(token, output.row(0).logprob.to_bits())];
     for pos in prompt_len..prompt_len + 3 {
-        let mut row =
-            StepRow::decode(0, 0, token, i32::try_from(pos).expect("pos fits in i32"), &sampling);
+        let mut row = StepRow::decode(
+            0,
+            0,
+            token,
+            i32::try_from(pos).expect("pos fits in i32"),
+            &sampling,
+        );
         row.n_top_logprobs = 1;
         row.want_logprob = true;
         engine.step(&[row], &mut output).expect("decode steps");
@@ -451,4 +456,165 @@ fn metal_routing_counts_cover_device_slots_and_large_copies_without_double_count
         assert_fixture_routes(&counts, [u32::try_from(prompt).unwrap() + 3, 4]);
         assert_eq!(counts.paths, paths);
     }
+}
+
+/// Every slot the fixture's group can have: two layers of eight experts.
+#[cfg(retro_metal)]
+const FIXTURE_CACHE_FULL: u64 = FIXTURE_CACHE_FLOOR / 3 * 17;
+
+#[test]
+fn pins_without_a_cache_are_typed_refusals() {
+    use retrograd::ExpertCacheOp;
+    let _guard = serialize_models();
+    let Some(model) = moe_model() else { return };
+    let mut engine = Engine::new(&model, &engine_config(Device::Cpu)).unwrap();
+    assert_eq!(engine.expert_cache_group(0).unwrap(), None);
+    for op in [
+        ExpertCacheOp::Pin,
+        ExpertCacheOp::Unpin,
+        ExpertCacheOp::Prewarm,
+    ] {
+        let error: Error = engine.expert_cache_apply(op, 0, &[0]).unwrap_err().into();
+        assert!(
+            matches!(error, Error::InvalidArgument(_)),
+            "{op:?}: {error}"
+        );
+    }
+    let stats = engine.expert_stats().unwrap();
+    assert_eq!((stats.pin, stats.pin_revoked), (Default::default(), 0));
+}
+
+/// The admission guarantee with pins: a cache at its floor (two slots, both
+/// pinned) serves a request entirely disjoint from the pins at the widest
+/// width it admits. The planner revokes the pins instead of aborting, and the
+/// routed ids and tokens are those of the same cache without pins.
+#[cfg(retro_metal)]
+#[test]
+fn pins_at_the_floor_yield_to_a_disjoint_request_without_changing_the_output() {
+    use retrograd::ExpertCacheOp;
+    if !common::gpu_device_present() {
+        eprintln!("skipping: no GPU device registered at runtime");
+        return;
+    }
+    let _guard = serialize_models();
+    let Some(model) = moe_model() else { return };
+    let mut config = engine_config(Device::Gpu);
+    // Two slots and two experts per token: one token per micro-batch is the
+    // widest request the slot path admits.
+    config.n_ubatch = 1;
+    let experts = || EngineOptions {
+        experts: host_experts(0, FIXTURE_CACHE_FLOOR),
+    };
+    let mut plain = Engine::new_with_options(&model, &config, &experts()).unwrap();
+    plain.set_expert_route_sampling(1).unwrap();
+    let baseline = route_probe(&mut plain, 8);
+    let baseline_routes = plain.expert_route_counts().unwrap();
+
+    let mut pinned = Engine::new_with_options(&model, &config, &experts()).unwrap();
+    pinned.set_expert_route_sampling(1).unwrap();
+    assert_eq!(pinned.expert_cache_group(0).unwrap(), Some(0));
+    assert_eq!(pinned.expert_cache_group(1).unwrap(), Some(0));
+    // The fixture routes every token to experts 0 and 1: pin two others.
+    assert_eq!(
+        pinned
+            .expert_cache_apply(ExpertCacheOp::Pin, 0, &[2, 3])
+            .unwrap(),
+        2
+    );
+    // Every slot is pinned: a third pin finds no slot.
+    assert_eq!(
+        pinned
+            .expert_cache_apply(ExpertCacheOp::Pin, 1, &[4])
+            .unwrap(),
+        0
+    );
+    let stats = pinned.expert_stats().unwrap();
+    assert_eq!(
+        (stats.groups[0].n_pinned, stats.groups[0].pin_limit),
+        (2, 0)
+    );
+    assert_eq!((stats.pin.hits, stats.pin.misses), (0, 2));
+
+    assert_eq!(route_probe(&mut pinned, 8), baseline);
+    assert_eq!(pinned.expert_route_counts().unwrap(), baseline_routes);
+    let stats = pinned.expert_stats().unwrap();
+    assert_eq!(stats.pin_revoked, 2, "both pins yielded: {stats:?}");
+    assert_eq!(stats.groups[0].n_pinned, 0);
+}
+
+/// Within the limit, pins hold: the hot experts pinned up front are never
+/// uploaded again, nothing is revoked, and pin, unpin and prewarm between
+/// decodes leave every routed id and token as they were.
+#[cfg(retro_metal)]
+#[test]
+fn pins_within_the_limit_hold_and_leave_the_output_unchanged() {
+    use retrograd::ExpertCacheOp;
+    if !common::gpu_device_present() {
+        eprintln!("skipping: no GPU device registered at runtime");
+        return;
+    }
+    let _guard = serialize_models();
+    let Some(model) = moe_model() else { return };
+    let mut config = engine_config(Device::Gpu);
+    config.n_ubatch = 32;
+    let mut device = Engine::new(&model, &config).unwrap();
+    device.set_expert_route_sampling(1).unwrap();
+    let baseline = route_probe(&mut device, 32);
+    let baseline_routes = device.expert_route_counts().unwrap();
+
+    let mut engine = Engine::new_with_options(
+        &model,
+        &config,
+        &EngineOptions {
+            experts: host_experts(0, FIXTURE_CACHE_FULL),
+        },
+    )
+    .unwrap();
+    engine.set_expert_route_sampling(1).unwrap();
+    let group = engine.expert_stats().unwrap().groups[0];
+    // Sixteen slots; the widest admitted request uses all eight experts of a layer.
+    assert_eq!((group.n_slots, group.pin_limit), (16, 8));
+    for layer in [0, 1] {
+        assert_eq!(
+            engine
+                .expert_cache_apply(ExpertCacheOp::Pin, layer, &[0, 1])
+                .unwrap(),
+            2
+        );
+    }
+    assert_eq!(
+        engine
+            .expert_cache_apply(ExpertCacheOp::Prewarm, 0, &[5])
+            .unwrap(),
+        1
+    );
+    assert_eq!(route_probe(&mut engine, 32), baseline);
+    let stats = engine.expert_stats().unwrap();
+    assert_eq!(stats.pin_revoked, 0);
+    assert_eq!(stats.small.misses + stats.large.misses, 0, "{stats:?}");
+    assert!(stats.small.hits + stats.large.hits > 0, "{stats:?}");
+    assert_eq!(stats.groups[0].n_pinned, 4);
+
+    // A repin between decodes: release one layer, pin elsewhere.
+    assert_eq!(
+        engine
+            .expert_cache_apply(ExpertCacheOp::Unpin, 1, &[0, 1, 7])
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        engine
+            .expert_cache_apply(ExpertCacheOp::Pin, 1, &[6, 7])
+            .unwrap(),
+        2
+    );
+    let error: Error = engine
+        .expert_cache_apply(ExpertCacheOp::Pin, 0, &[8])
+        .unwrap_err()
+        .into();
+    assert!(matches!(error, Error::InvalidArgument(_)), "{error}");
+    engine.reset_expert_route_counts().unwrap();
+    assert_eq!(route_probe(&mut engine, 32), baseline);
+    assert_eq!(engine.expert_route_counts().unwrap(), baseline_routes);
+    assert_eq!(engine.expert_stats().unwrap().pin_revoked, 0);
 }

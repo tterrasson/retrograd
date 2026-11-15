@@ -133,6 +133,11 @@ pub struct ExpertsSection {
     /// Count one micro-batch in N when history is enabled.
     #[serde(default)]
     pub route_sample_every: Option<u32>,
+    /// Pin the hottest experts in the device cache, seeded from the history
+    /// and revised every N decoded rows. Requires `history_dir` and a device
+    /// cache. Absent: nothing is pinned.
+    #[serde(default)]
+    pub repin_every: Option<u32>,
 }
 
 impl ExpertsSection {
@@ -156,12 +161,23 @@ impl ExpertsSection {
                 "experts.route_sample_every requires history_dir and must be positive".into(),
             ));
         }
+        if let Some(repin_every) = self.repin_every
+            && (self.history_dir.is_none()
+                || repin_every == 0
+                || self.placement()?.device_cache_bytes == 0)
+        {
+            return Err(ConfigError::Invalid(
+                "experts.repin_every requires history_dir and a device cache, and must be positive"
+                    .into(),
+            ));
+        }
         Ok(self.history_dir.clone().map(|dir| ExpertHistoryOptions {
             dir,
             sample_every: self
                 .route_sample_every
                 .and_then(std::num::NonZeroU32::new)
                 .unwrap_or(DEFAULT_ROUTE_SAMPLE_EVERY),
+            repin_every: self.repin_every.and_then(std::num::NonZeroU32::new),
         }))
     }
 
@@ -501,6 +517,7 @@ mod tests {
             device_cache = "6GiB"
             history_dir = "state/experts"
             route_sample_every = 4
+            repin_every = 512
             "#,
         )
         .unwrap();
@@ -517,6 +534,25 @@ mod tests {
             host.experts.history().unwrap().unwrap().sample_every.get(),
             4
         );
+        assert_eq!(
+            host.experts
+                .history()
+                .unwrap()
+                .unwrap()
+                .repin_every
+                .map(std::num::NonZeroU32::get),
+            Some(512)
+        );
+        // Pins need the history's counts and a cache to pin in.
+        for section in [
+            "repin_every = 512",
+            "history_dir = \"state\"\nrepin_every = 512",
+            "placement = \"host\"\ndevice_cache = \"1GiB\"\nhistory_dir = \"state\"\nrepin_every = 0",
+        ] {
+            let parsed = config(&format!("model = \"/dev/null\"\n[experts]\n{section}\n")).unwrap();
+            let error = parsed.experts.history().unwrap_err().to_string();
+            assert!(error.contains("experts.repin_every"), "{section}: {error}");
+        }
 
         // history_dir alone leaves the sample interval at the default.
         let defaulted = config(
@@ -534,9 +570,11 @@ mod tests {
             retrograd_infer::experts::DEFAULT_ROUTE_SAMPLE_EVERY
         );
         assert!(
-            config(r#"model = "/dev/null"
+            config(
+                r#"model = "/dev/null"
             [experts]
-            placement = "device""#)
+            placement = "device""#
+            )
             .unwrap()
             .experts
             .history()

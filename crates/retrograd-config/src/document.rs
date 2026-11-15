@@ -137,6 +137,11 @@ pub struct ExpertsToml {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(minimum = 1))]
     pub route_sample_every: Option<u32>,
+    /// Pin the hottest experts in the device cache, seeded from the history
+    /// and revised every N decoded rows. Requires `history_dir`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(minimum = 1))]
+    pub repin_every: Option<u32>,
 }
 
 impl ExpertsToml {
@@ -146,6 +151,7 @@ impl ExpertsToml {
             && self.device_cache.is_none()
             && self.history_dir.is_none()
             && self.route_sample_every.is_none()
+            && self.repin_every.is_none()
     }
 }
 

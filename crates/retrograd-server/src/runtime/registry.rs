@@ -1020,7 +1020,7 @@ mod tests {
             "output_kind": "adapter",
             "output": "out/adapter.gguf",
             "experts": { "mode": "host", "host_layers": 2, "device_cache_bytes": 6442450944u64 },
-            "expert_history": { "dir": "state/experts", "sample_every": 3 },
+            "expert_history": { "dir": "state/experts", "sample_every": 3, "repin_every": 256 },
         });
         let spec: ServingSpec =
             serde_json::from_value(with_experts).expect("a current record parses");
@@ -1028,6 +1028,14 @@ mod tests {
         assert_eq!(spec.experts.host_layers, 2);
         assert_eq!(spec.experts.device_cache_bytes, 6 * (1u64 << 30));
         assert_eq!(spec.expert_history.as_ref().unwrap().sample_every.get(), 3);
+        assert_eq!(
+            spec.expert_history
+                .as_ref()
+                .unwrap()
+                .repin_every
+                .map(std::num::NonZeroU32::get),
+            Some(256)
+        );
         assert_eq!(
             serde_json::from_value::<ServingSpec>(serde_json::to_value(&spec).unwrap()).unwrap(),
             spec

@@ -260,9 +260,7 @@ struct Core {
     /// Held, never read: dropping it is what gives the device back - after the
     /// scheduler above, so the weights are freed first.
     _lease: Lease,
-    expert_history: Option<retrograd_infer::experts::ExpertHistory>,
-    expert_counts_dirty: bool,
-    last_expert_flush: Instant,
+    experts: crate::experts::ExpertRoutes,
 }
 
 /// The handle every request goes through. Cheap to share; the thread ends when
@@ -275,27 +273,29 @@ pub struct Session {
 
 impl Drop for Core {
     fn drop(&mut self) {
-        self.flush_expert_history();
+        self.experts.flush(&mut **self.scheduler.backend_mut());
     }
 }
 
 impl Core {
     fn drain_live(&mut self) -> Result<(), retrograd_infer::InferError> {
-        self.expert_counts_dirty |= self.expert_history.is_some() && !self.scheduler.is_idle();
+        if !self.scheduler.is_idle() {
+            self.experts.touched();
+        }
         self.scheduler.run_until_idle()
     }
 
-    fn flush_expert_history(&mut self) {
-        if self.expert_counts_dirty
-            && let Some(history) = &self.expert_history
-        {
-            if let Err(error) = self.scheduler.backend_mut().flush_expert_routes(history) {
-                tracing::warn!(%error, "could not submit expert history; keeping in-memory telemetry");
-                self.expert_history = None;
-            }
-            self.expert_counts_dirty = false;
-            self.last_expert_flush = Instant::now();
-        }
+    /// One scheduler step, then the routing work due between steps.
+    fn pump(&mut self) {
+        // Every live request decodes at most one row per step, its prefill
+        // aside: the count that paces the repins.
+        let rows = u64::try_from(self.scheduler.live_len()).unwrap_or(u64::MAX);
+        // A failed step has already failed every live request.
+        let _ = self.scheduler.pump();
+        self.experts.touched();
+        let idle = self.scheduler.is_idle();
+        self.experts
+            .after_step(&mut **self.scheduler.backend_mut(), rows, idle);
     }
 
     /// Registers the adapter at `path` once per file - another request for the
@@ -553,8 +553,10 @@ impl Session {
         let (reply, answer) = oneshot::channel();
         // Map the error away: `SendError<Envelope>` carries the shutdown reply
         // and is far larger than the `()` a failed send reports.
-        let _ = tokio::task::spawn_blocking(move || jobs.send(Envelope::Shutdown(reply)).map_err(|_| ()))
-            .await;
+        let _ = tokio::task::spawn_blocking(move || {
+            jobs.send(Envelope::Shutdown(reply)).map_err(|_| ())
+        })
+        .await;
         let _ = answer.await;
     }
 
@@ -810,16 +812,12 @@ impl Worker {
                 continue;
             }
             if let Some(core) = &mut core {
-                if !core.scheduler.is_idle() {
-                    // A failed step has already failed every live request.
-                    let _ = core.scheduler.pump();
-                    core.expert_counts_dirty |= core.expert_history.is_some();
-                }
-                if core.expert_counts_dirty
-                    && (core.scheduler.is_idle()
-                        || core.last_expert_flush.elapsed() >= Duration::from_secs(15))
-                {
-                    core.flush_expert_history();
+                if core.scheduler.is_idle() {
+                    // Work outside the steps (embeddings) may have routed.
+                    core.experts
+                        .after_step(&mut **core.scheduler.backend_mut(), 0, true);
+                } else {
+                    core.pump();
                 }
             }
         }
@@ -837,13 +835,13 @@ impl Worker {
             core.scheduler.fail_queued();
             let _ = core.drain_live();
         }
-        core.flush_expert_history();
-        let history = core.expert_history.take();
+        let experts = std::mem::take(&mut core.experts);
+        let drain = experts.close(&mut **core.scheduler.backend_mut());
         drop(core);
-        if let Some(history) = history {
+        if let Some(drain) = drain {
             let mut drains = self.expert_drains.borrow_mut();
             drains.retain(|worker| !worker.is_finished());
-            drains.push(history.close());
+            drains.push(drain);
         }
         self.publish(None);
     }
@@ -972,7 +970,7 @@ impl Worker {
                         context,
                     ));
                 }
-                core.expert_counts_dirty |= core.expert_history.is_some();
+                core.experts.touched();
                 let embedding = core.scheduler.backend_mut().embed(&tokens)?;
                 prompt_tokens.push(tokens.len());
                 embeddings.push(embedding);
@@ -1074,9 +1072,7 @@ impl Worker {
             decision: serving.decision,
             decision_adapters: HashMap::new(),
             _lease: lease,
-            expert_history: serving.expert_history,
-            expert_counts_dirty: false,
-            last_expert_flush: Instant::now(),
+            experts: serving.experts,
         }))
     }
 
@@ -1111,6 +1107,7 @@ mod tests {
             expert_history: Some(retrograd_infer::experts::ExpertHistoryOptions {
                 dir: "state".into(),
                 sample_every: std::num::NonZeroU32::MIN,
+                repin_every: None,
             }),
             ..base.clone()
         };

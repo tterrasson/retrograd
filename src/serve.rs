@@ -185,6 +185,7 @@ fn served_models(args: &ServeArgs, run_config: &config::RunConfig) -> Result<Sin
                     .experts
                     .route_sample_every
                     .unwrap_or(DEFAULT_ROUTE_SAMPLE_EVERY),
+                repin_every: serving.experts.repin_every,
             })
     });
     let spec = |model: &Path, adapter: Option<PathBuf>| WeightsSpec {

@@ -317,6 +317,13 @@ fn build_serving(value: ServingToml, root: &Path) -> Result<ServingConfig> {
             "serving.experts.route_sample_every requires history_dir and must be positive",
         ));
     }
+    if experts.repin_every.is_some()
+        && (experts.history_dir.is_none() || experts.repin_every == Some(0))
+    {
+        return Err(Error::config(
+            "serving.experts.repin_every requires history_dir and must be positive",
+        ));
+    }
     Ok(ServingConfig {
         experts: ExpertsConfig {
             placement: experts.placement,
@@ -326,6 +333,7 @@ fn build_serving(value: ServingToml, root: &Path) -> Result<ServingConfig> {
             route_sample_every: experts
                 .route_sample_every
                 .and_then(std::num::NonZeroU32::new),
+            repin_every: experts.repin_every.and_then(std::num::NonZeroU32::new),
         },
     })
 }

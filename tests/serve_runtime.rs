@@ -284,6 +284,7 @@ async fn serving_flushes_moe_routing_history_and_merges_only_new_counts_after_re
     weights.expert_history = Some(retrograd_infer::experts::ExpertHistoryOptions {
         dir: state.path().to_path_buf(),
         sample_every: std::num::NonZeroU32::MIN,
+        repin_every: None,
     });
     let mut request = chat_prompt();
     request.messages.clear();
@@ -321,4 +322,60 @@ async fn serving_flushes_moe_routing_history_and_merges_only_new_counts_after_re
         assert_eq!(history["counts"][0][1].as_u64(), Some(first));
         previous = first;
     }
+}
+
+/// The pin driver runs between steps (seeded from the history, repinned at
+/// every row here) and changes nothing a client sees.
+#[cfg(retro_metal)]
+#[tokio::test]
+async fn serving_with_expert_pins_answers_as_without_them() {
+    if !common::gpu_device_present() {
+        eprintln!("skipping: no GPU device registered at runtime");
+        return;
+    }
+    let _guard = serialize_models();
+    let Some(model) = common::tiny_moe_model_path_if_available() else {
+        return;
+    };
+    let state = tempfile::tempdir().unwrap();
+    let mut weights = spec(&model, None);
+    weights.device = Device::Gpu;
+    // Every slot of the fixture's cache group: three banks, sixteen slots
+    // plus the padding slot, 64x64 f32 experts.
+    weights.experts = retrograd_core::ExpertPlacement {
+        mode: retrograd_core::ExpertPlacementMode::Host,
+        host_layers: 0,
+        device_cache_bytes: 3 * 17 * 64 * 64 * 4,
+    };
+    let history = |repin_every| {
+        Some(retrograd_infer::experts::ExpertHistoryOptions {
+            dir: state.path().to_path_buf(),
+            sample_every: std::num::NonZeroU32::MIN,
+            repin_every,
+        })
+    };
+    let mut request = chat_prompt();
+    request.messages.clear();
+    request.raw_prompt = Some("The quick brown fox".into());
+
+    let mut answers = Vec::new();
+    // Without pins first, so the pinned runs start from a written history.
+    for repin_every in [
+        None,
+        std::num::NonZeroU32::new(1),
+        std::num::NonZeroU32::new(1),
+    ] {
+        weights.expert_history = history(repin_every);
+        let server = session();
+        let sampled = server
+            .complete(weights.clone(), request.clone())
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        server.shutdown().await;
+        answers.push(retrograd_openai::finish(sampled, &[]).content);
+    }
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(answers[0], answers[2]);
 }

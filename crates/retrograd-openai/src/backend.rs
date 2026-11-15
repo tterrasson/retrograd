@@ -10,12 +10,15 @@
 use retrograd_core::{EngineConfig, Result as CoreResult, TrainConfig};
 use retrograd_decision::request::SystemOneRequest;
 use retrograd_engine::{
-    Decision, DecisionInfo, Engine, EngineOptions, decision_metadata, generation_batch,
+    Decision, DecisionInfo, Engine, EngineOptions, ExpertCacheOp, decision_metadata,
+    generation_batch,
 };
+use retrograd_infer::experts::pins::{ExpertPinner, PinChange, PinGroup};
 use retrograd_infer::experts::{Bank, ExpertHistory, ModelShards};
 use retrograd_infer::{DecodeBackend, SchedulerOptions};
 
 use crate::error::OpenAiError;
+use crate::experts::ExpertRoutes;
 use crate::render::PromptModel;
 use crate::request::ToolConstraint;
 use crate::session::WeightsSpec;
@@ -44,9 +47,15 @@ pub trait ServeBackend: DecodeBackend + PromptModel {
         info: &DecisionInfo,
         request: &SystemOneRequest,
     ) -> Result<Decision, OpenAiError>;
-    /// Hands the latest delta to the history worker before clearing counters.
-    fn flush_expert_routes(&mut self, _history: &ExpertHistory) -> CoreResult<()> {
-        Ok(())
+    /// The routing counts since the last call, one row per bank in the order
+    /// the loader reported, and clears them. Empty without telemetry.
+    fn take_expert_routes(&mut self) -> CoreResult<Vec<Vec<u32>>> {
+        Ok(Vec::new())
+    }
+    /// Unpins, then pins, each change in order, between two steps. Returns
+    /// the experts the cache could not pin, by layer.
+    fn apply_expert_pins(&mut self, _changes: &[PinChange]) -> CoreResult<Vec<(u32, Vec<u32>)>> {
+        Ok(Vec::new())
     }
     /// What the adapter file at `path` carries about the decision head it was
     /// trained for (`adapter.decision.*`, the prefix removed); empty when it
@@ -60,11 +69,24 @@ pub trait ServeBackend: DecodeBackend + PromptModel {
 }
 
 impl ServeBackend for Engine {
-    fn flush_expert_routes(&mut self, history: &ExpertHistory) -> CoreResult<()> {
+    fn take_expert_routes(&mut self) -> CoreResult<Vec<Vec<u32>>> {
         let snapshot = self.expert_route_counts()?;
-        history.submit(snapshot.banks.into_iter().map(|bank| bank.counts).collect())?;
         self.reset_expert_route_counts()?;
-        Ok(())
+        Ok(snapshot.banks.into_iter().map(|bank| bank.counts).collect())
+    }
+
+    fn apply_expert_pins(&mut self, changes: &[PinChange]) -> CoreResult<Vec<(u32, Vec<u32>)>> {
+        let mut rejected = Vec::new();
+        for change in changes {
+            self.expert_cache_apply(ExpertCacheOp::Unpin, change.layer, &change.unpin)?;
+            let resident =
+                self.expert_cache_apply(ExpertCacheOp::Pin, change.layer, &change.pin)?;
+            // Pinning stops at the first expert that finds no slot.
+            if let Some(refused) = change.pin.get(resident..).filter(|rest| !rest.is_empty()) {
+                rejected.push((change.layer, refused.to_vec()));
+            }
+        }
+        Ok(rejected)
     }
 
     fn set_reasoning_budget(&mut self, budget: i32) -> CoreResult<()> {
@@ -156,7 +178,8 @@ fn history_shards(model: &std::path::Path) -> Option<ModelShards> {
 pub struct ServingBackend {
     pub backend: Box<dyn ServeBackend>,
     pub scheduler: SchedulerOptions,
-    pub expert_history: Option<ExpertHistory>,
+    /// Routing telemetry, its history and the expert pins.
+    pub experts: ExpertRoutes,
     /// The decision head, with the spec's options applied, when the model is
     /// a decision model. Such a backend answers decisions only: the session
     /// neither initializes nor pumps its scheduler.
@@ -246,9 +269,9 @@ impl Loader for EngineLoader {
         if let Some(variables) = &spec.chat_template_variables {
             engine.set_chat_template_variables(variables)?;
         }
-        let expert_history = if let Some(options) = &spec.expert_history {
+        let experts = if let Some(options) = &spec.expert_history {
             engine.set_expert_route_sampling(options.sample_every.get())?;
-            let banks = engine
+            let banks: Vec<Bank> = engine
                 .expert_route_counts()?
                 .banks
                 .into_iter()
@@ -258,15 +281,22 @@ impl Loader for EngineLoader {
                     n_expert: route.counts.len(),
                 })
                 .collect();
-            shards.and_then(|shards| match ExpertHistory::start(options.dir.clone(), shards, banks) {
-                Ok(history) => Some(history),
-                Err(error) => {
-                    tracing::warn!(%error, "could not start expert history; using in-memory telemetry");
-                    None
+            let pins = match options.repin_every {
+                Some(repin_every) => expert_pinner(&engine, &banks, repin_every)?,
+                None => None,
+            };
+            let history = shards.and_then(|shards| {
+                match ExpertHistory::start(options.dir.clone(), shards, banks.clone()) {
+                    Ok(history) => Some(history),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not start expert history; using in-memory telemetry");
+                        None
+                    }
                 }
-            })
+            });
+            ExpertRoutes::new(banks, history, pins)
         } else {
-            None
+            ExpertRoutes::default()
         };
         let n_vocab = engine.vocab_size()?;
         let scheduler = SchedulerOptions {
@@ -278,9 +308,47 @@ impl Loader for EngineLoader {
         Ok(ServingBackend {
             backend: Box::new(engine),
             scheduler,
-            expert_history,
+            experts,
             decision: None,
         })
+    }
+}
+
+/// The pin policy over the engine's cache groups; `None`, with a warning,
+/// when no group can hold a pin (no device cache, or one too small to keep
+/// a victim outside its pins).
+fn expert_pinner(
+    engine: &Engine,
+    banks: &[Bank],
+    repin_every: std::num::NonZeroU32,
+) -> CoreResult<Option<ExpertPinner>> {
+    let stats = engine.expert_stats()?;
+    let mut groups: Vec<PinGroup> = stats
+        .groups
+        .iter()
+        .map(|group| PinGroup {
+            layers: Vec::new(),
+            // Negative counts would be a runtime bug; they give no pins.
+            n_expert: u32::try_from(group.n_expert).unwrap_or(0),
+            pin_limit: usize::try_from(group.pin_limit).unwrap_or(0),
+        })
+        .collect();
+    let mut layers: Vec<u32> = banks.iter().map(|bank| bank.layer).collect();
+    layers.dedup();
+    for layer in layers {
+        if let Some(group) = engine
+            .expert_cache_group(layer)?
+            .and_then(|id| groups.get_mut(id))
+        {
+            group.layers.push(layer);
+        }
+    }
+    let pins = ExpertPinner::new(groups, repin_every);
+    if pins.is_active() {
+        Ok(Some(pins))
+    } else {
+        tracing::warn!("expert pins have no effect: no expert cache group has room for a pin");
+        Ok(None)
     }
 }
 
@@ -352,7 +420,7 @@ fn load_decision(
             ..SchedulerOptions::default()
         },
         decision: Some(info),
-        expert_history: None,
+        experts: ExpertRoutes::default(),
     })
 }
 

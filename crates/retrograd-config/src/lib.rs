@@ -132,6 +132,9 @@ pub struct ExpertsConfig {
     pub device_cache: Option<DeviceCacheRequest>,
     pub history_dir: Option<PathBuf>,
     pub route_sample_every: Option<std::num::NonZeroU32>,
+    /// Decoded rows between two revisions of the expert pins; `None` pins
+    /// nothing.
+    pub repin_every: Option<std::num::NonZeroU32>,
 }
 
 /// A device-cache budget as the configuration spells it: `auto`, or a byte

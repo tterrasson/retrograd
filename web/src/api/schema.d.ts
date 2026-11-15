@@ -1723,6 +1723,12 @@ export interface components {
       placement?: string | null
       /**
        * Format: int32
+       * @description Pin the hottest experts in the device cache, seeded from the history
+       *     and revised every N decoded rows. Requires `history_dir`.
+       */
+      repin_every?: number | null
+      /**
+       * Format: int32
        * @description Count one micro-batch in N when history is enabled.
        */
       route_sample_every?: number | null

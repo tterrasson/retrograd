@@ -1,6 +1,9 @@
 //! Persistent routing counts, independent of the decode backend. Disk reads,
 //! hashing and merging run on the history worker; the serving thread submits
-//! only the counters accumulated since its last submission.
+//! only the counters accumulated since its last submission. [`pins`] turns
+//! the same counts into revocable pins of the expert device cache.
+
+pub mod pins;
 
 use std::fs::{self, File, Metadata};
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -25,6 +28,11 @@ pub const DEFAULT_ROUTE_SAMPLE_EVERY: NonZeroU32 = NonZeroU32::new(64).unwrap();
 pub struct ExpertHistoryOptions {
     pub dir: PathBuf,
     pub sample_every: NonZeroU32,
+    /// Pin the hottest experts in the device cache, seeded from the history
+    /// and revised every this many decoded rows. Absent: the cache keeps its
+    /// own recency policy and nothing is pinned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repin_every: Option<NonZeroU32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,12 +325,16 @@ fn flush(path: &Path, identity: &str, banks: &[Bank], delta: &[Vec<u32>]) -> Res
 }
 
 type Pending = Arc<Mutex<Option<Vec<Vec<u32>>>>>;
+/// The counts on disk when the worker opened the history, for the pins of a
+/// warm start; taken once.
+type Seed = Arc<Mutex<Option<Vec<Vec<u32>>>>>;
 
 /// A bounded handoff to the worker. Repeated submissions during a large
 /// model hash are merged in memory, without queuing a copy per submission.
 pub struct ExpertHistory {
     banks: Vec<Bank>,
     pending: Pending,
+    seed: Seed,
     wake: Option<mpsc::SyncSender<()>>,
     worker: Option<JoinHandle<()>>,
 }
@@ -330,19 +342,22 @@ pub struct ExpertHistory {
 impl ExpertHistory {
     pub fn start(dir: PathBuf, shards: ModelShards, banks: Vec<Bank>) -> Result<Self> {
         let pending = Pending::default();
+        let seed = Seed::default();
         let (wake, inbox) = mpsc::sync_channel(1);
         let queue = Arc::clone(&pending);
+        let loaded = Arc::clone(&seed);
         let layout = banks.clone();
         let worker = thread::Builder::new()
             .name("expert-history".into())
             .spawn(move || {
-                if let Err(error) = run(&dir, &shards, &layout, &queue, inbox) {
+                if let Err(error) = run(&dir, &shards, &layout, &queue, &loaded, inbox) {
                     tracing::warn!(path = %dir.display(), %error, "expert history unavailable; using in-memory telemetry");
                 }
             })?;
         Ok(Self {
             banks,
             pending,
+            seed,
             wake: Some(wake),
             worker: Some(worker),
         })
@@ -353,6 +368,17 @@ impl ExpertHistory {
     pub fn close(mut self) -> JoinHandle<()> {
         self.wake.take();
         self.worker.take().expect("history worker exists")
+    }
+
+    /// The persisted counts, once the worker has identified the model and read
+    /// a compatible history; `None` before that, on a cold start, and after
+    /// the first call that returned them.
+    pub fn take_seed(&self) -> Option<Vec<Vec<u32>>> {
+        self.seed.lock().expect("expert history seed").take()
+    }
+
+    pub fn banks(&self) -> &[Bank] {
+        &self.banks
     }
 
     pub fn submit(&self, delta: Vec<Vec<u32>>) -> Result<()> {
@@ -398,6 +424,7 @@ fn run(
     shards: &ModelShards,
     banks: &[Bank],
     queue: &Pending,
+    seed: &Seed,
     inbox: mpsc::Receiver<()>,
 ) -> Result<()> {
     fs::create_dir_all(dir)?;
@@ -411,6 +438,12 @@ fn run(
     }
     let identity = shards.identity(&dir)?;
     let path = dir.join(format!("routing-{identity}.json"));
+    match History::load(&path, &identity, banks) {
+        Ok(history) => *seed.lock().expect("expert history seed") = Some(history.counts),
+        Err(ExpertHistoryError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {}
+        // The first flush logs the cold start and replaces the file.
+        Err(error) => tracing::debug!(path = %path.display(), %error, "no expert history seed"),
+    }
     let mut retry = None;
     loop {
         let closed = inbox.recv().is_err();
@@ -533,15 +566,44 @@ mod tests {
         history.submit(vec![vec![0, 0]]).unwrap();
         history.close().join().unwrap();
         assert!(
-            fs::read_dir(state.path())
+            fs::read_dir(state.path()).unwrap().all(|entry| !entry
                 .unwrap()
-                .all(|entry| !entry
-                    .unwrap()
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("routing-")),
+                .file_name()
+                .to_string_lossy()
+                .starts_with("routing-")),
             "a zero delta writes no history"
         );
+    }
+
+    #[test]
+    fn the_persisted_counts_seed_a_restart_once() {
+        let model = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let shard = model.path().join("one.gguf");
+        fs::write(&shard, b"model weights").unwrap();
+        let start = || {
+            let shards = ModelShards::capture([shard.clone()]).unwrap();
+            ExpertHistory::start(state.path().into(), shards, banks()).unwrap()
+        };
+        let wait_seed = |history: &ExpertHistory| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                if let Some(seed) = history.take_seed() {
+                    return Some(seed);
+                }
+                if std::time::Instant::now() > deadline {
+                    return None;
+                }
+                thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let cold = start();
+        cold.submit(vec![vec![3, 1]]).unwrap();
+        drop(cold);
+
+        let warm = start();
+        assert_eq!(wait_seed(&warm), Some(vec![vec![3, 1]]));
+        assert_eq!(warm.take_seed(), None, "the seed is taken once");
     }
 
     #[test]

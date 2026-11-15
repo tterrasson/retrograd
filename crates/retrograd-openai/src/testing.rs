@@ -532,7 +532,7 @@ impl Loader for FakeLoader {
             }
         };
         Ok(ServingBackend {
-            expert_history: None,
+            experts: Default::default(),
             backend,
             scheduler: SchedulerOptions {
                 mode: admission,

@@ -136,6 +136,28 @@ layer contributes no selection to that layer. Sampled counts are stored as
 observed. History is keyed by the contents of all GGUF shards and merged in
 the background. It does not change expert placement or routing.
 
+### Expert pins
+
+With host experts and a device cache, `repin_every` keeps the hottest experts
+pinned in the cache. The pins start from the history once it has been read,
+then follow the current load: every `repin_every` decoded rows, an expert
+replaces a pinned one only when it is clearly hotter, at most a few per cache
+group at a time, and older counts fade by half at each revision.
+
+```toml
+[experts]
+placement = "host"
+device_cache = "6GiB"
+history_dir = "state/expert-routing"
+repin_every = 1024
+```
+
+A pin is a preference, not a reservation. A cache group holds no more pins
+than leave room for the widest request its cache serves, and a request that
+still finds no other slot evicts a pin. Pins change which experts are
+uploaded, never the tokens produced. The gain depends on how concentrated the
+routing is: on a model that routes evenly, pins do little.
+
 ## Serve from a training configuration
 
 `retrograd serve` reads a run's TOML and serves what the run wrote. Use it to

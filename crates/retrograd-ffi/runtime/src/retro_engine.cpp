@@ -1640,15 +1640,85 @@ extern "C" int retro_engine_expert_stats(
         out_stats->copy.hits = stats.copy.hits;
         out_stats->copy.misses = stats.copy.misses;
         out_stats->copy.bytes = stats.copy.bytes;
+        struct llama_moe_cache_pin_stats pins {};
+        llama_moe_cache_pin_stats(state->ctx.get(), &pins);
+        out_stats->pin.hits = pins.uploads.hits;
+        out_stats->pin.misses = pins.uploads.misses;
+        out_stats->pin.bytes = pins.uploads.bytes;
+        out_stats->pin_revoked = pins.revoked;
         out_stats->n_groups = std::min(stats.n_groups, RETRO_EXPERT_CACHE_MAX_GROUPS);
         for (int32_t i = 0; i < out_stats->n_groups; ++i) {
             out_stats->groups[i].n_slots = stats.groups[i].n_slots;
             out_stats->groups[i].n_layers = stats.groups[i].n_layers;
             out_stats->groups[i].n_expert = stats.groups[i].n_expert;
             out_stats->groups[i].device_bytes = stats.groups[i].device_bytes;
+            if (i < pins.n_groups) {
+                out_stats->groups[i].n_pinned = pins.groups[i].n_pinned;
+                out_stats->groups[i].pin_limit = pins.groups[i].pin_limit;
+            }
         }
         return 0;
     });
+}
+
+extern "C" int retro_engine_expert_cache_layer_group(
+        retro_engine * engine, uint32_t layer, int32_t * out_group) {
+    return boundary([&]() -> int {
+        auto * state = checked_engine(engine);
+        if (!state || !out_group) {
+            if (state) set_error("out_group is required");
+            return -1;
+        }
+        // A layer index beyond int32_t is beyond any model, hence not cached.
+        *out_group = layer > (uint32_t) INT32_MAX
+            ? -1
+            : llama_moe_cache_layer_group(state->ctx.get(), (int32_t) layer);
+        return 0;
+    });
+}
+
+namespace {
+
+using expert_cache_call = int32_t (*)(llama_context *, int32_t, const int32_t *, size_t);
+
+int expert_cache_residents(
+        retro_engine * engine, uint32_t layer, const int32_t * experts, size_t n,
+        size_t * out_count, expert_cache_call call, const char * what) {
+    return boundary([&]() -> int {
+        auto * state = checked_engine(engine);
+        if (!state || !out_count || (n > 0 && !experts)) {
+            if (state) set_error(std::string(what) + ": experts and out_count are required");
+            return -1;
+        }
+        *out_count = 0;
+        const int32_t res = layer > (uint32_t) INT32_MAX
+            ? -1
+            : call(state->ctx.get(), (int32_t) layer, experts, n);
+        if (res < 0) {
+            set_error(std::string(what) + ": layer " + std::to_string(layer)
+                + " has no expert cache or an expert id is out of range");
+            return -2;
+        }
+        *out_count = (size_t) res;
+        return 0;
+    });
+}
+
+} // namespace
+
+extern "C" int retro_engine_expert_pin(
+        retro_engine * engine, uint32_t layer, const int32_t * experts, size_t n, size_t * out_count) {
+    return expert_cache_residents(engine, layer, experts, n, out_count, llama_moe_cache_pin, "expert pin");
+}
+
+extern "C" int retro_engine_expert_unpin(
+        retro_engine * engine, uint32_t layer, const int32_t * experts, size_t n, size_t * out_count) {
+    return expert_cache_residents(engine, layer, experts, n, out_count, llama_moe_cache_unpin, "expert unpin");
+}
+
+extern "C" int retro_engine_expert_prewarm(
+        retro_engine * engine, uint32_t layer, const int32_t * experts, size_t n, size_t * out_count) {
+    return expert_cache_residents(engine, layer, experts, n, out_count, llama_moe_cache_prewarm, "expert prewarm");
 }
 
 extern "C" int retro_engine_expert_route_enable(retro_engine * engine, uint32_t sample_every) {
