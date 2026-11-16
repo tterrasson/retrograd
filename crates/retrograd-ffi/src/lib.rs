@@ -553,6 +553,42 @@ pub struct RetroDutyCycleProbe {
     pub sleep_calls: u64,
 }
 
+/// One call of a [`retro_probe_expert_route`] script, as the MoE route observer
+/// receives it: `event` is one of `RETRO_EXPERT_ROUTE_*`; `ids` holds
+/// `n_tokens` rows of `n_expert_used` ids, `row_stride` ids apart, and is
+/// ignored by begin and end.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RetroExpertRouteEvent {
+    pub event: i32,
+    pub layer: i32,
+    pub ids: *const i32,
+    pub n_expert_used: i64,
+    pub n_tokens: i64,
+    pub row_stride: i64,
+}
+
+/// A micro-batch starts; the counter decides whether it samples it.
+pub const RETRO_EXPERT_ROUTE_BEGIN: i32 = 0;
+/// A layer's ids, read by the expert cache's slot planner.
+pub const RETRO_EXPERT_ROUTE_SLOTS: i32 = 1;
+/// A layer's ids, read by the scheduler's expert copy.
+pub const RETRO_EXPERT_ROUTE_COPY: i32 = 2;
+/// A layer's ids, read back after the graph.
+pub const RETRO_EXPERT_ROUTE_READBACK: i32 = 3;
+/// The micro-batch computed successfully.
+pub const RETRO_EXPERT_ROUTE_END: i32 = 4;
+
+/// Outcome of a [`retro_probe_expert_route`] replay: the begins the counter
+/// sampled and the observed layer-micro-batches per path (slots, copy,
+/// readback).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RetroExpertRouteProbe {
+    pub sampled: u64,
+    pub paths: [u64; 3],
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RetroEvalMetrics {
@@ -2310,6 +2346,16 @@ unsafe extern "C" {
     ) -> c_int;
     pub fn retro_engine_expert_route_paths(engine: *mut RetroEngine, out: *mut u64) -> c_int;
     pub fn retro_engine_expert_route_reset(engine: *mut RetroEngine) -> c_int;
+    pub fn retro_probe_expert_route(
+        experts_per_layer: *const u32,
+        n_layers: usize,
+        sample_every: u32,
+        events: *const RetroExpertRouteEvent,
+        n_events: usize,
+        out_probe: *mut RetroExpertRouteProbe,
+        out_counts: *mut u32,
+        n_counts: usize,
+    ) -> c_int;
 
     /// Mirrors of the revocable pin calls of `retro_lora_train.h`.
     pub fn retro_engine_expert_cache_layer_group(
@@ -2854,11 +2900,154 @@ mod contract_tests {
         );
     }
 
+    /// One step of an expert-route script: `(event, layer, ids, n_expert_used,
+    /// row_stride)`, with `n_tokens` derived from the ids and the stride.
+    type RouteStep<'a> = (i32, i32, &'a [i32], i64, i64);
+
+    /// Replays an expert-route script through the engine's routing counter,
+    /// without a model; returns the probe and every layer's counts, in order.
+    fn expert_route(
+        experts: &[u32],
+        sample_every: u32,
+        script: &[RouteStep<'_>],
+    ) -> (RetroExpertRouteProbe, Vec<u32>) {
+        let events: Vec<RetroExpertRouteEvent> = script
+            .iter()
+            .map(|&(event, layer, ids, n_expert_used, row_stride)| RetroExpertRouteEvent {
+                event,
+                layer,
+                ids: if ids.is_empty() { ptr::null() } else { ids.as_ptr() },
+                n_expert_used,
+                n_tokens: if ids.is_empty() {
+                    0
+                } else {
+                    (i64::try_from(ids.len()).expect("script ids fit in i64") - n_expert_used)
+                        / row_stride
+                        + 1
+                },
+                row_stride,
+            })
+            .collect();
+        let mut counts = vec![0_u32; experts.iter().map(|&n| n as usize).sum()];
+        let mut probe = RetroExpertRouteProbe::default();
+        // SAFETY: `experts`, `events` and the ids they point at outlive the
+        // synchronous call; `probe` and `counts` are valid out-buffers of the
+        // declared sizes.
+        let code = unsafe {
+            retro_probe_expert_route(
+                experts.as_ptr(),
+                experts.len(),
+                sample_every,
+                events.as_ptr(),
+                events.len(),
+                &mut probe,
+                counts.as_mut_ptr(),
+                counts.len(),
+            )
+        };
+        assert_eq!(code, 0, "{}", last_error());
+        (probe, counts)
+    }
+
+    const ROUTE_BEGIN: RouteStep<'static> = (RETRO_EXPERT_ROUTE_BEGIN, -1, &[], 0, 0);
+    const ROUTE_END: RouteStep<'static> = (RETRO_EXPERT_ROUTE_END, -1, &[], 0, 0);
+
+    #[test]
+    fn the_route_counter_samples_one_micro_batch_in_n() {
+        let ubatch = [
+            ROUTE_BEGIN,
+            (RETRO_EXPERT_ROUTE_COPY, 0, &[1, 2][..], 2, 2),
+            ROUTE_END,
+        ];
+        let script: Vec<_> = ubatch.iter().copied().cycle().take(5 * ubatch.len()).collect();
+        let (probe, counts) = expert_route(&[4], 2, &script);
+        // Micro-batches 0, 2 and 4 are sampled.
+        assert_eq!(probe.sampled, 3);
+        assert_eq!(counts, [0, 3, 3, 0]);
+        assert_eq!(probe.paths, [0, 3, 0]);
+    }
+
+    #[test]
+    fn the_route_counter_counts_repeats_across_strided_rows_once_per_layer() {
+        // Two tokens of two experts each, rows four ids apart (an argsort view
+        // over four experts): the ids past each row are not routed.
+        let strided = [3, 3, 9, 9, 0, 3, 9, 9];
+        let (probe, counts) = expert_route(
+            &[4, 0, 4],
+            1,
+            &[
+                ROUTE_BEGIN,
+                (RETRO_EXPERT_ROUTE_SLOTS, 0, &strided[..6], 2, 4),
+                // A second delivery of a layer in the same micro-batch is ignored.
+                (RETRO_EXPERT_ROUTE_COPY, 0, &[1, 1][..], 2, 2),
+                // Layer 1 has no routed banks.
+                (RETRO_EXPERT_ROUTE_COPY, 1, &[0, 0][..], 2, 2),
+                (RETRO_EXPERT_ROUTE_READBACK, 2, &[2, 1][..], 2, 2),
+                ROUTE_END,
+            ],
+        );
+        assert_eq!(counts, [1, 0, 0, 3, 0, 1, 1, 0]);
+        assert_eq!(probe.paths, [1, 0, 1]);
+    }
+
+    #[test]
+    fn the_route_counter_drops_a_micro_batch_that_did_not_end_or_saw_a_bad_id() {
+        let (probe, counts) = expert_route(
+            &[4],
+            1,
+            &[
+                // Failed micro-batch: no end, its ids go with the next begin.
+                ROUTE_BEGIN,
+                (RETRO_EXPERT_ROUTE_COPY, 0, &[0, 1][..], 2, 2),
+                // An id out of range spoils the whole micro-batch.
+                ROUTE_BEGIN,
+                (RETRO_EXPERT_ROUTE_COPY, 0, &[2, 4][..], 2, 2),
+                ROUTE_END,
+                ROUTE_BEGIN,
+                (RETRO_EXPERT_ROUTE_READBACK, 0, &[3, 3][..], 2, 2),
+                ROUTE_END,
+            ],
+        );
+        assert_eq!(probe.sampled, 3);
+        assert_eq!(counts, [0, 0, 0, 2]);
+        assert_eq!(probe.paths, [0, 0, 1]);
+    }
+
+    #[test]
+    fn the_route_probe_refuses_a_zero_period_and_a_mis_sized_buffer() {
+        let experts = [4_u32];
+        let mut counts = [0_u32; 3];
+        let mut probe = RetroExpertRouteProbe::default();
+        for (sample_every, n_counts) in [(0, 4), (1, 3)] {
+            // SAFETY: the pointers are valid for the sizes passed; the call
+            // refuses before reading a counts buffer it was told is too short.
+            let code = unsafe {
+                retro_probe_expert_route(
+                    experts.as_ptr(),
+                    experts.len(),
+                    sample_every,
+                    ptr::null(),
+                    0,
+                    &mut probe,
+                    counts.as_mut_ptr(),
+                    n_counts,
+                )
+            };
+            assert_eq!(code, -1);
+            assert!(last_error().contains("retro_probe_expert_route"), "{}", last_error());
+        }
+    }
+
     #[test]
     fn c_struct_layouts_match_the_published_header() {
         // Keep these values in sync with runtime/include/retro_lora_train.h.
         // A layout drift can otherwise turn a valid Rust configuration into
         // unrelated C++ options without a compiler error.
+        assert_eq!(size_of::<RetroExpertRouteEvent>(), 40);
+        assert_eq!(offset_of!(RetroExpertRouteEvent, ids), 8);
+        assert_eq!(offset_of!(RetroExpertRouteEvent, row_stride), 32);
+        assert_eq!(size_of::<RetroExpertRouteProbe>(), 32);
+
         assert_eq!(size_of::<RetroLoraConfig>(), 40);
         assert_eq!(align_of::<RetroLoraConfig>(), 8);
         assert_eq!(offset_of!(RetroLoraConfig, target_patterns), 16);

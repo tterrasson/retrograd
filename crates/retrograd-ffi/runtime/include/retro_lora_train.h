@@ -2811,6 +2811,41 @@ int retro_engine_expert_route_counts(retro_engine * engine, uint32_t layer, uint
 int retro_engine_expert_route_paths(retro_engine * engine, uint64_t out[3]); // slots, copy, readback
 int retro_engine_expert_route_reset(retro_engine * engine);
 
+// One call of a retro_probe_expert_route script, as llama_moe_route_set_observer
+// makes it: `event` is a llama_moe_route_event value (0 begin, 1 slots, 2 copy,
+// 3 readback, 4 end); `ids` holds `n_tokens` rows of `n_expert_used` ids,
+// `row_stride` ids apart, and is ignored by begin and end.
+typedef struct retro_expert_route_event {
+    int32_t event;
+    int32_t layer;
+    const int32_t * ids;
+    int64_t n_expert_used;
+    int64_t n_tokens;
+    int64_t row_stride;
+} retro_expert_route_event;
+
+// Outcome of a retro_probe_expert_route replay: how many begins the counter
+// sampled, and the observed layer-micro-batches per path (slots, copy, readback).
+typedef struct retro_expert_route_probe {
+    uint64_t sampled;
+    uint64_t paths[3];
+} retro_expert_route_probe;
+
+// Replays `events` through the routing counter the engine installs as its
+// observer, without a model. `experts_per_layer` gives each layer's expert
+// count (0: no routed banks); `out_counts` receives every layer's counts one
+// after the other and must hold exactly their sum. Returns -1 on a zero
+// period, a null argument, a mis-sized counts buffer or an unknown event.
+int retro_probe_expert_route(
+    const uint32_t * experts_per_layer,
+    size_t n_layers,
+    uint32_t sample_every,
+    const retro_expert_route_event * events,
+    size_t n_events,
+    retro_expert_route_probe * out_probe,
+    uint32_t * out_counts,
+    size_t n_counts);
+
 // Monotonic generation of the weights/adapters the resident KV was computed
 // under: bumped by every invalidation (adapter load/enable, KV forget). A
 // prefix cache may key its entries on (model_fingerprint, weights_version).

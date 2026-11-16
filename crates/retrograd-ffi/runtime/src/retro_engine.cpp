@@ -5,6 +5,7 @@
 // llama_opt context, a training result cache, trainable flags, a duty-cycle
 // limiter. retro_engine_memory_report proves the first three by reporting
 // zero optimizer state and zero gradient.
+#include "retro_expert_route.hpp"
 #include "retro_gen_core.hpp"
 
 #include <cmath>
@@ -23,6 +24,10 @@ struct engine_state {
     std::string model_path;
     retro_engine_config config {};
     model_ptr model;
+    // Routing counts, installed as the context's MoE route observer while
+    // telemetry is on. Declared before `ctx` so it outlives the context that
+    // holds a pointer to it.
+    std::unique_ptr<expert_route_counter> expert_route;
     // The single forward-only context. Built with the same parameters as the
     // trainer's dedicated generation context, so a geometry that matches a
     // trainer's generation context produces identical outputs.
@@ -1724,18 +1729,24 @@ extern "C" int retro_engine_expert_route_enable(retro_engine * engine, uint32_t 
     return boundary([&]() -> int {
         auto * state = checked_engine(engine);
         if (!state) return -1;
-        if (sample_every != 0) {
-            expert_placement_probe probe;
-            if (!collect_expert_banks(*state->model, probe)) return -1;
-            if (!(probe.flags & RETRO_EXPERT_BANKS_VALIDATED)) {
-                set_error("routing telemetry is not validated for architecture " + probe.arch);
-                return -2;
-            }
+        if (sample_every == 0) {
+            llama_moe_route_set_observer(state->ctx.get(), nullptr, nullptr);
+            state->expert_route.reset();
+            return 0;
         }
-        if (!llama_moe_route_enable(state->ctx.get(), sample_every)) {
+        expert_placement_probe probe;
+        if (!collect_expert_banks(*state->model, probe)) return -1;
+        if (!(probe.flags & RETRO_EXPERT_BANKS_VALIDATED)) {
+            set_error("routing telemetry is not validated for architecture " + probe.arch);
+            return -2;
+        }
+        auto counter = std::make_unique<expert_route_counter>(expert_route_layers(*state->model), sample_every);
+        if (!llama_moe_route_set_observer(state->ctx.get(), expert_route_counter::observer, counter.get())) {
             set_error("the context does not support routing telemetry");
             return -2;
         }
+        // The context now points at the new counter; the old one can go.
+        state->expert_route = std::move(counter);
         return 0;
     });
 }
@@ -1745,11 +1756,12 @@ extern "C" int retro_engine_expert_route_counts(
     return boundary([&]() -> int {
         auto * state = checked_engine(engine);
         if (!state) return -1;
-        if (!out || !n_expert || llama_moe_route_counts(state->ctx.get(), layer, nullptr, 0) != n_expert) {
+        const auto * counter = state->expert_route.get();
+        if (!out || !n_expert || !counter || counter->counts(layer, nullptr, 0) != n_expert) {
             set_error("routing counter buffer does not match the expert bank");
             return -2;
         }
-        llama_moe_route_counts(state->ctx.get(), layer, out, n_expert);
+        counter->counts(layer, out, n_expert);
         return 0;
     });
 }
@@ -1761,7 +1773,11 @@ extern "C" int retro_engine_expert_route_paths(retro_engine * engine, uint64_t o
             if (state) set_error("routing paths output is required");
             return -1;
         }
-        llama_moe_route_paths(state->ctx.get(), out);
+        if (state->expert_route) {
+            state->expert_route->paths(out);
+        } else {
+            std::fill_n(out, 3, 0);
+        }
         return 0;
     });
 }
@@ -1770,7 +1786,7 @@ extern "C" int retro_engine_expert_route_reset(retro_engine * engine) {
     return boundary([&]() -> int {
         auto * state = checked_engine(engine);
         if (!state) return -1;
-        llama_moe_route_reset(state->ctx.get());
+        if (state->expert_route) state->expert_route->reset();
         return 0;
     });
 }
