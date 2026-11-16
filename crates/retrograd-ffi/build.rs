@@ -146,6 +146,7 @@ fn main() {
         "chat-auto-parser-generator.cpp",
         "chat-auto-parser-helpers.cpp",
         "chat-diff-analyzer.cpp",
+        "chat-tts-norm.cpp",
         // chat.cpp dispatches the model-specific formats to parsers/ and reads
         // tool schemas through json-schema.cpp; the list mirrors
         // common/parsers/sources.cmake.
@@ -158,6 +159,7 @@ fn main() {
         "parsers/gigachat-v3.cpp",
         "parsers/gpt-oss.cpp",
         "parsers/harmony-xml.cpp",
+        "parsers/inkling2.cpp",
         "parsers/k2-horizon.cpp",
         "parsers/kimi-k2.cpp",
         "parsers/kimi-k3.cpp",

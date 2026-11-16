@@ -261,7 +261,6 @@ bool load_engine_model_and_context(engine_state & state) {
     ctx_params.n_rs_seq = 0;
     ctx_params.swa_full = false;
     ctx_params.kv_differentiable = false;
-    ctx_params.no_fused_gdn = false;
     ctx_params.type_k = kv_type;
     ctx_params.type_v = kv_type;
     ctx_params.flash_attn_type = state.config.flash_attn

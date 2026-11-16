@@ -1036,11 +1036,6 @@ bool load_model_and_context(trainer_state & state) {
             && supports_flash_attn_back(gpu_device, *model, fa_probe_tokens, GGML_TYPE_F16);
     ctx_params.type_k = candidate_f16_kv ? GGML_TYPE_F16 : GGML_TYPE_F32;
     ctx_params.type_v = candidate_f16_kv ? GGML_TYPE_F16 : GGML_TYPE_F32;
-    // The fused Gated Delta Net kernel (Qwen3-Next / Qwen3.5) has an analytic
-    // backward (ggml_gated_delta_net_back), so training keeps the fused path
-    // generation uses. RETRO_GDN_UNFUSED selects the differentiable chunking
-    // graph in delta-net-base.cpp instead, as an escape hatch.
-    ctx_params.no_fused_gdn = std::getenv("RETRO_GDN_UNFUSED") != nullptr;
     ctx_params.no_perf = true;
     ctx_params.offload_kqv = use_gpu;
     ctx_params.op_offload = use_gpu;
@@ -1227,8 +1222,6 @@ bool load_model_and_context(trainer_state & state) {
         // Sampling never differentiates, so it keeps the cheaper transposed V
         // cache and the plain aliasing view of it.
         generation_params.kv_differentiable = false;
-        // Generation never differentiates: keep the fast fused GDN kernel.
-        generation_params.no_fused_gdn = false;
         // Recurrent-state rollback is only needed by the training context's
         // shared-prefix GRPO scorer (score_token_suffix_batch_impl), which
         // never runs against this context. Rollback snapshots widen the
