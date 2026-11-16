@@ -135,6 +135,8 @@ fn a_dense_model_has_no_expert_banks_and_refuses_host_placement() {
     let mut engine = Engine::new(&model, &engine_config(Device::Cpu)).unwrap();
     let error = engine.set_expert_route_sampling(1).unwrap_err();
     assert!(matches!(error, Error::InvalidArgument(_)), "{error}");
+    let error = engine.set_expert_advise(true).unwrap_err();
+    assert!(matches!(error, Error::InvalidArgument(_)), "{error}");
 }
 
 #[test]
@@ -455,6 +457,85 @@ fn metal_routing_counts_cover_device_slots_and_large_copies_without_double_count
         let counts = engine.expert_route_counts().unwrap();
         assert_fixture_routes(&counts, [u32::try_from(prompt).unwrap() + 3, 4]);
         assert_eq!(counts.paths, paths);
+    }
+}
+
+/// The paging advice changes no routed id or token. On the CPU it advises the
+/// mapped banks at load and never listens to the routes; turning it off lifts it.
+#[cfg(not(windows))]
+#[test]
+fn expert_advice_on_cpu_changes_no_route_and_lifts_cleanly() {
+    let _guard = serialize_models();
+    let Some(model) = moe_model() else { return };
+    let mut engine = Engine::new_with_options(
+        &model,
+        &engine_config(Device::Cpu),
+        &EngineOptions {
+            experts: host_experts(0, 0),
+        },
+    )
+    .unwrap();
+    let baseline = route_probe(&mut engine, 9);
+    engine.set_expert_advise(true).unwrap();
+    let advice = engine.expert_advise_stats().unwrap();
+    assert!(
+        advice.bank_bytes > 0,
+        "the mapped banks are advised: {advice:?}"
+    );
+    assert_eq!(route_probe(&mut engine, 9), baseline);
+    // Counting beside the advice: the counter still sees every micro-batch.
+    engine.set_expert_route_sampling(1).unwrap();
+    assert_eq!(route_probe(&mut engine, 9), baseline);
+    assert_fixture_routes(&engine.expert_route_counts().unwrap(), [12, 4]);
+    let advice = engine.expert_advise_stats().unwrap();
+    assert_eq!(advice.willneed_calls, 0, "no hint on the CPU: {advice:?}");
+    engine.set_expert_advise(false).unwrap();
+    assert_eq!(
+        engine.expert_advise_stats().unwrap(),
+        retrograd::ExpertAdviseStats::default()
+    );
+    assert_eq!(route_probe(&mut engine, 9), baseline);
+}
+
+/// On a GPU, the advice needs mapped banks (host placement), hints the experts
+/// the slot planner and the copy read, and changes neither the routes the
+/// counter sees nor the tokens.
+#[cfg(retro_metal)]
+#[test]
+fn metal_expert_advice_hints_the_copied_experts_without_changing_routes() {
+    if !common::gpu_device_present() {
+        eprintln!("skipping: no GPU device registered at runtime");
+        return;
+    }
+    let _guard = serialize_models();
+    let Some(model) = moe_model() else { return };
+    let mut device = Engine::new(&model, &engine_config(Device::Gpu)).unwrap();
+    let error = device.set_expert_advise(true).unwrap_err();
+    assert!(matches!(error, Error::InvalidArgument(_)), "{error}");
+    assert!(error.to_string().contains("mapped"), "{error}");
+
+    for (width, prompt) in [(1, 8), (32, 64)] {
+        let mut config = engine_config(Device::Gpu);
+        config.n_batch = 64;
+        config.n_ubatch = width;
+        let mut engine = Engine::new_with_options(
+            &model,
+            &config,
+            &EngineOptions {
+                experts: host_experts(0, FIXTURE_CACHE_FLOOR),
+            },
+        )
+        .unwrap();
+        engine.set_expert_route_sampling(1).unwrap();
+        let baseline = route_probe(&mut engine, prompt);
+        let baseline_routes = engine.expert_route_counts().unwrap();
+        engine.reset_expert_route_counts().unwrap();
+        engine.set_expert_advise(true).unwrap();
+        assert_eq!(route_probe(&mut engine, prompt), baseline);
+        assert_eq!(engine.expert_route_counts().unwrap(), baseline_routes);
+        let advice = engine.expert_advise_stats().unwrap();
+        assert!(advice.willneed_calls > 0, "width {width}: {advice:?}");
+        assert!(advice.willneed_bytes > 0, "width {width}: {advice:?}");
     }
 }
 

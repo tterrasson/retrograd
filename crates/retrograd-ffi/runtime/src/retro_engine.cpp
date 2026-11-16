@@ -5,6 +5,7 @@
 // llama_opt context, a training result cache, trainable flags, a duty-cycle
 // limiter. retro_engine_memory_report proves the first three by reporting
 // zero optimizer state and zero gradient.
+#include "retro_expert_advise.hpp"
 #include "retro_expert_route.hpp"
 #include "retro_gen_core.hpp"
 
@@ -20,14 +21,47 @@ namespace retro {
 
 namespace {
 
+// The context has a single MoE route observer; it fans out to the routing
+// counter and the paging advice, whichever are on.
+struct route_observers {
+    expert_route_counter * counter = nullptr;
+    expert_advisor * advisor = nullptr;
+
+    static bool observe(void * user_data, llama_moe_route_event event, int32_t layer,
+                        const int32_t * ids, int64_t n_expert_used, int64_t n_tokens, int64_t row_stride) {
+        auto * self = static_cast<route_observers *>(user_data);
+        switch (event) {
+            case LLAMA_MOE_ROUTE_BEGIN: {
+                // The counter's sampling advances on every begin, advice or not.
+                const bool counted = self->counter != nullptr && self->counter->begin();
+                return counted || self->advisor != nullptr;
+            }
+            case LLAMA_MOE_ROUTE_END:
+                if (self->counter) self->counter->end();
+                return true;
+            default:
+                if (self->counter) {
+                    self->counter->observe(event, layer, ids, n_expert_used, n_tokens, row_stride);
+                }
+                if (self->advisor) {
+                    self->advisor->observe(event, layer, ids, n_expert_used, n_tokens, row_stride);
+                }
+                return true;
+        }
+    }
+};
+
 struct engine_state {
     std::string model_path;
     retro_engine_config config {};
     model_ptr model;
-    // Routing counts, installed as the context's MoE route observer while
-    // telemetry is on. Declared before `ctx` so it outlives the context that
-    // holds a pointer to it.
+    // Routing counts and paging advice, reached through `observers`, the
+    // context's MoE route observer while either is on. Declared before `ctx`
+    // so they outlive the context that holds a pointer to them, and after
+    // `model` so the advice is lifted while the mapping still exists.
     std::unique_ptr<expert_route_counter> expert_route;
+    std::unique_ptr<expert_advisor> expert_advise;
+    route_observers observers;
     // The single forward-only context. Built with the same parameters as the
     // trainer's dedicated generation context, so a geometry that matches a
     // trainer's generation context produces identical outputs.
@@ -77,6 +111,20 @@ struct engine_state {
     std::vector<std::string> expert_host_patterns;
     std::vector<llama_model_tensor_buft_override> expert_host_overrides;
 };
+
+// Points the context's route observer at what is on. The advice listens only
+// on a GPU context: there the slot planner and the copy callback read the ids
+// before the experts are copied; on the CPU the ids come back after the layer
+// has read its experts, too late to hint, and observing would cost a readback.
+bool install_route_observers(engine_state & state) {
+    state.observers.counter = state.expert_route.get();
+    state.observers.advisor = state.gpu_active ? state.expert_advise.get() : nullptr;
+    if (!state.observers.counter && !state.observers.advisor) {
+        llama_moe_route_set_observer(state.ctx.get(), nullptr, nullptr);
+        return true;
+    }
+    return llama_moe_route_set_observer(state.ctx.get(), route_observers::observe, &state.observers);
+}
 
 engine_state * checked_engine(retro_engine * engine) {
     if (!engine) {
@@ -1730,8 +1778,9 @@ extern "C" int retro_engine_expert_route_enable(retro_engine * engine, uint32_t 
         auto * state = checked_engine(engine);
         if (!state) return -1;
         if (sample_every == 0) {
-            llama_moe_route_set_observer(state->ctx.get(), nullptr, nullptr);
-            state->expert_route.reset();
+            // Unhooked before it goes.
+            const auto previous = std::move(state->expert_route);
+            install_route_observers(*state);
             return 0;
         }
         expert_placement_probe probe;
@@ -1741,12 +1790,14 @@ extern "C" int retro_engine_expert_route_enable(retro_engine * engine, uint32_t 
             return -2;
         }
         auto counter = std::make_unique<expert_route_counter>(expert_route_layers(*state->model), sample_every);
-        if (!llama_moe_route_set_observer(state->ctx.get(), expert_route_counter::observer, counter.get())) {
+        // `counter` holds the previous one until the observer has moved on.
+        std::swap(state->expert_route, counter);
+        if (!install_route_observers(*state)) {
+            std::swap(state->expert_route, counter);
+            install_route_observers(*state);
             set_error("the context does not support routing telemetry");
             return -2;
         }
-        // The context now points at the new counter; the old one can go.
-        state->expert_route = std::move(counter);
         return 0;
     });
 }
@@ -1787,6 +1838,47 @@ extern "C" int retro_engine_expert_route_reset(retro_engine * engine) {
         auto * state = checked_engine(engine);
         if (!state) return -1;
         if (state->expert_route) state->expert_route->reset();
+        return 0;
+    });
+}
+
+extern "C" int retro_engine_expert_advise(retro_engine * engine, int enable) {
+    return boundary([&]() -> int {
+        auto * state = checked_engine(engine);
+        if (!state) return -1;
+        // The previous advice is unhooked, then lifted.
+        auto previous = std::move(state->expert_advise);
+        install_route_observers(*state);
+        previous.reset();
+        if (!enable) {
+            return 0;
+        }
+        expert_placement_probe probe;
+        if (!collect_expert_banks(*state->model, probe)) return -1;
+        if (!(probe.flags & RETRO_EXPERT_BANKS_VALIDATED)) {
+            set_error("expert paging advice is not validated for architecture " + probe.arch);
+            return -2;
+        }
+        std::string why;
+        state->expert_advise = expert_advisor::create(*state->model, why);
+        if (!state->expert_advise || !install_route_observers(*state)) {
+            state->expert_advise.reset();
+            install_route_observers(*state);
+            set_error(why.empty() ? "the context does not support routing observation" : why);
+            return -2;
+        }
+        return 0;
+    });
+}
+
+extern "C" int retro_engine_expert_advise_stats(retro_engine * engine, retro_expert_advise_stats * out_stats) {
+    return boundary([&]() -> int {
+        auto * state = checked_engine(engine);
+        if (!state || !out_stats) {
+            if (state) set_error("expert advice stats output is required");
+            return -1;
+        }
+        *out_stats = state->expert_advise ? state->expert_advise->stats() : retro_expert_advise_stats {};
         return 0;
     });
 }

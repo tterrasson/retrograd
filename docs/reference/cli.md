@@ -53,7 +53,7 @@ retrograd bench --serving CONFIG.toml [--model M] [--ctx N]
                 [--device auto|cpu|gpu | --devices auto|cpu,gpu]
                 [--prompt-tokens N] [--decode-tokens N] [--ubatches 1,8,32,512]
                 [--seqs 1,4] [--repeats N] [--cache cold|hot|both] [--out report.md]
-                [--route-sample-every N]
+                [--route-sample-every N] [--host-experts CACHE_MIB] [--expert-advise]
 ```
 
 Measures prefill and decode for a decoder-only model over a grid of micro-batch
@@ -72,6 +72,14 @@ SHA-256 for each model file, and per-repeat results.
 On a supported MoE, `--route-sample-every N` measures the cost of counting
 routing selections in one out of every N micro-batches. The default, 0, leaves
 telemetry off. The benchmark does not write routing history.
+`--host-experts CACHE_MIB` keeps every MoE layer's expert banks in host memory,
+mapped from the file, with a device cache of that many MiB on GPU rows (0: no
+cache; CPU rows never get one). `--expert-advise` adds paging advice on those
+mapped banks: no readahead around an expert, the dense weights mapped beside
+them locked best effort, and a prefetch hint for the experts a layer is about to
+copy. It changes no output; compare a run with and without it. GPU rows need
+`--host-experts` for it, since a GPU load with the default placement does not
+map the banks. It is not available on Windows.
 
 The defaults are 512 prompt tokens, 64 decode steps, widths `1,8,32,512`,
 sequence counts `1,4`, and 3 repeats. Dataset flags (`--data`, `--adapter`,

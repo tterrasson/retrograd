@@ -44,6 +44,8 @@ pub(crate) const FLAGS: &[&str] = &[
     "--seqs",
     "--repeats",
     "--route-sample-every",
+    "--expert-advise",
+    "--host-experts",
     "--cache",
     "--devices",
     "--out",

@@ -182,7 +182,51 @@ pub struct ExpertRouteCounts {
     pub paths: [u64; 3],
 }
 
+/// What the paging advice of the mapped expert banks covers; all zero while it
+/// is off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExpertAdviseStats {
+    /// Bank bytes the kernel reads without readahead.
+    pub bank_bytes: u64,
+    /// Dense weight bytes mapped beside the banks and locked in memory.
+    pub locked_bytes: u64,
+    /// Dense weight bytes the lock was refused for (memlock limit).
+    pub lock_failed_bytes: u64,
+    /// Prefetch hints issued for the experts a layer was about to copy.
+    pub willneed_calls: u64,
+    pub willneed_bytes: u64,
+}
+
 impl super::Engine {
+    /// Turns the paging advice of the expert banks on or off. It needs a
+    /// validated MoE whose banks are mapped from the file (host placement), and
+    /// a platform with `madvise`; otherwise it is refused. It changes no
+    /// computed value: only how the kernel pages the banks in.
+    pub fn set_expert_advise(&mut self, enable: bool) -> retrograd_core::Result<()> {
+        // SAFETY: the engine is live and exclusively borrowed.
+        match unsafe { ffi::retro_engine_expert_advise(self.raw.as_ptr(), enable.into()) } {
+            0 => Ok(()),
+            -2 => Err(retrograd_core::Error::invalid(ffi::last_error())),
+            _ => Err(runtime_error()),
+        }
+    }
+
+    pub fn expert_advise_stats(&self) -> Result<ExpertAdviseStats, EngineError> {
+        let mut stats = ffi::RetroExpertAdviseStats::default();
+        // SAFETY: `stats` is a valid out-parameter of the declared layout.
+        let code = unsafe { ffi::retro_engine_expert_advise_stats(self.raw.as_ptr(), &mut stats) };
+        if code != 0 {
+            return Err(EngineError::Runtime(ffi::last_error()));
+        }
+        Ok(ExpertAdviseStats {
+            bank_bytes: stats.bank_bytes,
+            locked_bytes: stats.locked_bytes,
+            lock_failed_bytes: stats.lock_failed_bytes,
+            willneed_calls: stats.willneed_calls,
+            willneed_bytes: stats.willneed_bytes,
+        })
+    }
+
     /// Opt into routing telemetry on a validated MoE. Count one micro-batch in
     /// `sample_every`, starting with the next one. Zero disables telemetry.
     /// Reconfiguring discards any previous counts.

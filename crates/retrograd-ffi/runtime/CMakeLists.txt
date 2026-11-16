@@ -34,6 +34,7 @@ add_library(retro_lora_train STATIC
     src/retro_backend.cpp
     src/retro_inventory.cpp
     src/retro_experts.cpp
+    src/retro_expert_advise.cpp
     src/retro_expert_route.cpp
     src/retro_lora.cpp
     src/retro_training.cpp

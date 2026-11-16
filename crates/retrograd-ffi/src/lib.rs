@@ -589,6 +589,18 @@ pub struct RetroExpertRouteProbe {
     pub paths: [u64; 3],
 }
 
+/// Mirror of `retro_expert_advise_stats`: what the paging advice of the mapped
+/// expert banks covers.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RetroExpertAdviseStats {
+    pub bank_bytes: u64,
+    pub locked_bytes: u64,
+    pub lock_failed_bytes: u64,
+    pub willneed_calls: u64,
+    pub willneed_bytes: u64,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RetroEvalMetrics {
@@ -2357,6 +2369,23 @@ unsafe extern "C" {
         n_counts: usize,
     ) -> c_int;
 
+    /// Mirrors of the expert paging advice of `retro_lora_train.h`.
+    pub fn retro_engine_expert_advise(engine: *mut RetroEngine, enable: c_int) -> c_int;
+    pub fn retro_engine_expert_advise_stats(
+        engine: *mut RetroEngine,
+        out_stats: *mut RetroExpertAdviseStats,
+    ) -> c_int;
+    pub fn retro_probe_expert_advise(
+        base: u64,
+        stride: u64,
+        used: *const u8,
+        n_expert: usize,
+        page: u64,
+        out_ranges: *mut u64,
+        n_max: usize,
+        out_count: *mut usize,
+    ) -> c_int;
+
     /// Mirrors of the revocable pin calls of `retro_lora_train.h`.
     pub fn retro_engine_expert_cache_layer_group(
         engine: *mut RetroEngine,
@@ -2913,20 +2942,26 @@ mod contract_tests {
     ) -> (RetroExpertRouteProbe, Vec<u32>) {
         let events: Vec<RetroExpertRouteEvent> = script
             .iter()
-            .map(|&(event, layer, ids, n_expert_used, row_stride)| RetroExpertRouteEvent {
-                event,
-                layer,
-                ids: if ids.is_empty() { ptr::null() } else { ids.as_ptr() },
-                n_expert_used,
-                n_tokens: if ids.is_empty() {
-                    0
-                } else {
-                    (i64::try_from(ids.len()).expect("script ids fit in i64") - n_expert_used)
-                        / row_stride
-                        + 1
+            .map(
+                |&(event, layer, ids, n_expert_used, row_stride)| RetroExpertRouteEvent {
+                    event,
+                    layer,
+                    ids: if ids.is_empty() {
+                        ptr::null()
+                    } else {
+                        ids.as_ptr()
+                    },
+                    n_expert_used,
+                    n_tokens: if ids.is_empty() {
+                        0
+                    } else {
+                        (i64::try_from(ids.len()).expect("script ids fit in i64") - n_expert_used)
+                            / row_stride
+                            + 1
+                    },
+                    row_stride,
                 },
-                row_stride,
-            })
+            )
             .collect();
         let mut counts = vec![0_u32; experts.iter().map(|&n| n as usize).sum()];
         let mut probe = RetroExpertRouteProbe::default();
@@ -2959,7 +2994,12 @@ mod contract_tests {
             (RETRO_EXPERT_ROUTE_COPY, 0, &[1, 2][..], 2, 2),
             ROUTE_END,
         ];
-        let script: Vec<_> = ubatch.iter().copied().cycle().take(5 * ubatch.len()).collect();
+        let script: Vec<_> = ubatch
+            .iter()
+            .copied()
+            .cycle()
+            .take(5 * ubatch.len())
+            .collect();
         let (probe, counts) = expert_route(&[4], 2, &script);
         // Micro-batches 0, 2 and 4 are sampled.
         assert_eq!(probe.sampled, 3);
@@ -3034,8 +3074,88 @@ mod contract_tests {
                 )
             };
             assert_eq!(code, -1);
-            assert!(last_error().contains("retro_probe_expert_route"), "{}", last_error());
+            assert!(
+                last_error().contains("retro_probe_expert_route"),
+                "{}",
+                last_error()
+            );
         }
+    }
+
+    /// The (begin, end) ranges the paging advice hints for one bank.
+    fn expert_advise(base: u64, stride: u64, used: &[u8], page: u64) -> Vec<(u64, u64)> {
+        let mut ranges = [0_u64; 2 * 8];
+        let mut count = 0_usize;
+        // SAFETY: `used` and `ranges` are valid for the lengths passed and
+        // outlive the synchronous call.
+        let code = unsafe {
+            retro_probe_expert_advise(
+                base,
+                stride,
+                used.as_ptr(),
+                used.len(),
+                page,
+                ranges.as_mut_ptr(),
+                ranges.len() / 2,
+                &mut count,
+            )
+        };
+        assert_eq!(code, 0, "{}", last_error());
+        ranges[..2 * count]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[begin, end]| (begin, end))
+            .collect()
+    }
+
+    #[test]
+    fn the_advice_hints_each_run_of_experts_widened_to_pages() {
+        // Page-sized experts: each run is exactly its experts.
+        assert_eq!(
+            expert_advise(0x10000, 0x1000, &[1, 1, 0, 1, 0, 0, 1, 1], 0x1000),
+            [(0x10000, 0x12000), (0x13000, 0x14000), (0x16000, 0x18000)]
+        );
+        // Experts smaller than a page: runs widened onto a shared page merge,
+        // runs pages apart do not.
+        assert_eq!(
+            expert_advise(0x10000, 0x600, &[1, 0, 1, 0, 0, 0, 0, 0], 0x1000),
+            [(0x10000, 0x12000)]
+        );
+        assert_eq!(
+            expert_advise(0x10000, 0x600, &[1, 0, 0, 0, 0, 0, 0, 1], 0x1000),
+            [(0x10000, 0x11000), (0x12000, 0x13000)]
+        );
+        // An unaligned base widens outwards on both sides.
+        assert_eq!(
+            expert_advise(0x10800, 0x1000, &[0, 1, 0, 0], 0x1000),
+            [(0x11000, 0x13000)]
+        );
+        assert!(expert_advise(0x10000, 0x1000, &[0, 0, 0], 0x1000).is_empty());
+    }
+
+    #[test]
+    fn the_advise_probe_refuses_a_bad_page_and_a_short_buffer() {
+        let used = [1_u8, 0, 1];
+        let mut ranges = [0_u64; 2];
+        let mut count = 0_usize;
+        for (page, n_max, expected) in [(0, 1, -1), (0x1800, 1, -1), (0x1000, 1, -2)] {
+            // SAFETY: `ranges` holds `n_max` pairs; the other pointers are valid.
+            let code = unsafe {
+                retro_probe_expert_advise(
+                    0,
+                    0x1000,
+                    used.as_ptr(),
+                    used.len(),
+                    page,
+                    ranges.as_mut_ptr(),
+                    n_max,
+                    &mut count,
+                )
+            };
+            assert_eq!(code, expected, "{}", last_error());
+        }
+        assert_eq!(count, 2, "the count is reported even when it does not fit");
     }
 
     #[test]
@@ -3047,6 +3167,7 @@ mod contract_tests {
         assert_eq!(offset_of!(RetroExpertRouteEvent, ids), 8);
         assert_eq!(offset_of!(RetroExpertRouteEvent, row_stride), 32);
         assert_eq!(size_of::<RetroExpertRouteProbe>(), 32);
+        assert_eq!(size_of::<RetroExpertAdviseStats>(), 40);
 
         assert_eq!(size_of::<RetroLoraConfig>(), 40);
         assert_eq!(align_of::<RetroLoraConfig>(), 8);

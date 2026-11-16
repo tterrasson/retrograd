@@ -103,6 +103,7 @@ fn main() {
         "retro_backend.cpp",
         "retro_inventory.cpp",
         "retro_experts.cpp",
+        "retro_expert_advise.cpp",
         "retro_expert_route.cpp",
         "retro_lora.cpp",
         "retro_training.cpp",

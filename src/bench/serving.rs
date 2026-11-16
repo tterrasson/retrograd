@@ -16,8 +16,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use comfy_table::Cell;
 use retrograd::{
-    Device, Engine, EngineConfig, EngineKvDtype, Error, MemoryReport, Result, SamplingParams,
-    StepOutput, StepRow, gpu_runtime_available, model_info,
+    Device, Engine, EngineConfig, EngineKvDtype, EngineOptions, Error, ExpertPlacement,
+    ExpertPlacementMode, MemoryReport, Result, SamplingParams, StepOutput, StepRow,
+    gpu_runtime_available, model_info,
 };
 use retrograd_cli_ui::{CliUi, header_cell, right_cell, rounded_table};
 
@@ -61,6 +62,8 @@ pub(crate) struct ServingFlags {
     pub seqs: Option<Vec<u32>>,
     pub repeats: Option<usize>,
     pub route_sample_every: Option<u32>,
+    pub expert_advise: bool,
+    pub host_experts: Option<u64>,
     pub cache: Option<String>,
     pub devices: Option<String>,
     pub out: Option<PathBuf>,
@@ -75,6 +78,8 @@ impl ServingFlags {
             ("--seqs", self.seqs.is_some()),
             ("--repeats", self.repeats.is_some()),
             ("--route-sample-every", self.route_sample_every.is_some()),
+            ("--expert-advise", self.expert_advise),
+            ("--host-experts", self.host_experts.is_some()),
             ("--cache", self.cache.is_some()),
             ("--devices", self.devices.is_some()),
             ("--out", self.out.is_some()),
@@ -95,6 +100,11 @@ pub(crate) struct ServingArgs {
     pub seqs: Vec<u32>,
     pub repeats: usize,
     pub route_sample_every: u32,
+    /// Paging advice on the mapped expert banks, against the bare mapping.
+    pub expert_advise: bool,
+    /// Host placement of every MoE layer's banks, with a device cache of this
+    /// many MiB on a GPU (0: none); `None` keeps the default placement.
+    pub host_experts_cache_mib: Option<u64>,
     pub cache: CacheMode,
     /// Raw `--devices` value: `auto` or a comma list of `cpu`/`gpu`/`auto`.
     pub devices: String,
@@ -146,6 +156,8 @@ impl ServingArgs {
             seqs,
             repeats,
             route_sample_every: flags.route_sample_every.unwrap_or(0),
+            expert_advise: flags.expert_advise,
+            host_experts_cache_mib: flags.host_experts,
             cache: flags
                 .cache
                 .as_deref()
@@ -344,9 +356,37 @@ pub(crate) fn bench_serving(
                 }
             }
             let load_disk_before = disk_read_bytes();
-            let mut engine = Engine::new(model, &config).map_err(Error::from)?;
+            let options = EngineOptions {
+                experts: match args.host_experts_cache_mib {
+                    None => ExpertPlacement::device(),
+                    Some(cache_mib) => ExpertPlacement {
+                        mode: ExpertPlacementMode::Host,
+                        host_layers: 0,
+                        // A device cache needs a GPU; the CPU rows read the banks in place.
+                        device_cache_bytes: if device == Device::Gpu {
+                            cache_mib.checked_mul(1 << 20).ok_or_else(|| {
+                                Error::overflow("bench --host-experts does not fit in bytes")
+                            })?
+                        } else {
+                            0
+                        },
+                    },
+                },
+            };
+            let mut engine =
+                Engine::new_with_options(model, &config, &options).map_err(Error::from)?;
             if args.route_sample_every != 0 {
                 engine.set_expert_route_sampling(args.route_sample_every)?;
+            }
+            if args.expert_advise {
+                engine.set_expert_advise(true)?;
+                let advice = engine.expert_advise_stats().map_err(Error::from)?;
+                ui.info(format!(
+                    "device={label} ubatch={ubatch}: expert advice on {} MiB of banks, {} MiB of dense weights locked ({} MiB refused)",
+                    advice.bank_bytes / (1 << 20),
+                    advice.locked_bytes / (1 << 20),
+                    advice.lock_failed_bytes / (1 << 20),
+                ));
             }
             let load_disk = disk_read_delta(load_disk_before);
             ui.finish_spinner(spinner, "model loaded");
@@ -432,6 +472,14 @@ pub(crate) fn bench_serving(
                         repeats,
                     });
                 }
+            }
+            if args.expert_advise {
+                let advice = engine.expert_advise_stats().map_err(Error::from)?;
+                ui.info(format!(
+                    "device={label} ubatch={ubatch}: {} expert prefetch hints over {} MiB",
+                    advice.willneed_calls,
+                    advice.willneed_bytes / (1 << 20),
+                ));
             }
         }
     }
@@ -836,6 +884,14 @@ fn write_report(
         "- route sample interval: {} (0 = disabled)\n",
         args.route_sample_every
     ));
+    text.push_str(&format!(
+        "- expert placement: {}; expert paging advice: {}\n",
+        match args.host_experts_cache_mib {
+            None => "default".to_string(),
+            Some(mib) => format!("host, device cache {mib} MiB"),
+        },
+        if args.expert_advise { "on" } else { "off" }
+    ));
     text.push('\n');
     text.push_str("| device | ubatch | n_seq | cache | prefill tok/s | decode tok/s | prefill ms | decode ms | max disk read MiB | buffer MiB | kv MiB |\n");
     text.push_str("|---|---|---|---|---|---|---|---|---|---|---|\n");
@@ -1029,6 +1085,17 @@ pub(crate) fn parse_serving_flag(
                 return Err(Error::invalid(
                     "bench accepts --route-sample-every at most once",
                 ));
+            }
+            Ok(true)
+        }
+        "--expert-advise" => {
+            once(&mut flags.expert_advise, "--expert-advise")?;
+            Ok(true)
+        }
+        "--host-experts" => {
+            let cache_mib = crate::args::parse_value(flag, args.value(flag)?, "an integer")?;
+            if flags.host_experts.replace(cache_mib).is_some() {
+                return Err(Error::invalid("bench accepts --host-experts at most once"));
             }
             Ok(true)
         }

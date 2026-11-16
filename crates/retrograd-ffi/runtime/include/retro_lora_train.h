@@ -2846,6 +2846,41 @@ int retro_probe_expert_route(
     uint32_t * out_counts,
     size_t n_counts);
 
+// Paging advice for the expert banks mapped from the model file (host
+// placement on a mapped load). While on, the banks are MADV_RANDOM, the dense
+// weights mapped beside them are mlocked best effort, and the experts a layer
+// is about to copy get MADV_WILLNEED as soon as their ids are read. Nothing
+// computed changes. Turning it off restores MADV_NORMAL and unlocks.
+typedef struct retro_expert_advise_stats {
+    uint64_t bank_bytes;        // bank bytes under MADV_RANDOM
+    uint64_t locked_bytes;      // dense mapped bytes mlocked
+    uint64_t lock_failed_bytes; // dense mapped bytes mlock refused
+    uint64_t willneed_calls;    // MADV_WILLNEED calls issued
+    uint64_t willneed_bytes;    // bytes those calls covered
+} retro_expert_advise_stats;
+
+// enable != 0 installs the advice, 0 removes it. Returns -2 when the
+// architecture is not validated, no bank is mapped from the file, or the
+// platform has no advice (Windows).
+int retro_engine_expert_advise(retro_engine * engine, int enable);
+// All zero while the advice is off.
+int retro_engine_expert_advise_stats(retro_engine * engine, retro_expert_advise_stats * out_stats);
+
+// The ranges the advice hints for one bank, without a model: each run of
+// consecutive `used` experts, [base + first*stride, base + (last+1)*stride)
+// widened to `page` (a power of two), touching runs merged. `out_ranges` holds
+// `n_max` (begin, end) pairs; `out_count` gets the number of ranges. Returns -2
+// when they do not fit, -1 on a bad argument.
+int retro_probe_expert_advise(
+    uint64_t base,
+    uint64_t stride,
+    const uint8_t * used,
+    size_t n_expert,
+    uint64_t page,
+    uint64_t * out_ranges,
+    size_t n_max,
+    size_t * out_count);
+
 // Monotonic generation of the weights/adapters the resident KV was computed
 // under: bumped by every invalidation (adapter load/enable, KV forget). A
 // prefix cache may key its entries on (model_fingerprint, weights_version).
