@@ -118,7 +118,7 @@ scripts/setup-llama-cpp.sh --pin          # revert to the pinned commit (refuses
 The full check wants the checkout clean and at the pinned commit. The
 `--series-only` mode checks only the lockfile entries and the commit series
 (one `retro(<family>)` commit per declared family, fixups of existing
-families), whatever the pin and the working tree: it is the half that
+families, each family's `probe` added by its own commit), whatever the pin and the working tree: it is the half that
 `scripts/test-fast-rust.sh` runs on every commit and that the push script runs
 before publishing. A shallow checkout (CI clones submodules at depth 1) is
 deepened until the upstream base is reachable. The origin may be the fork's

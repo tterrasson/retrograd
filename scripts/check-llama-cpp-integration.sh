@@ -246,6 +246,25 @@ check_series() {
     echo "series: ${family} has a commit but no [upstream_status] entry" >&2
     failed=1
   done
+  # A probe names what its family introduces, so it is added by that family's
+  # commit (or a pending fixup of it), not merely somewhere in the series:
+  # otherwise the commit and the lockfile entry describe different code. An
+  # added line or a new file path counts; context and removed lines do not.
+  # The last grep reads to the end: `grep -q` would close the pipe early and
+  # pipefail would turn git's SIGPIPE into a miss.
+  local line probe
+  while IFS= read -r line; do
+    family="${line%% =*}"
+    probe="$(entry_field "${line}" probe)"
+    [[ -n "${probe}" ]] || continue
+    printf '%s' "${families}" | grep -qxF "${family}" || continue
+    git -C "${SOURCE_DIR}" log -E --grep="^((fixup|squash|amend)! )?retro\\(${family}\\): " \
+        -p --format= "${upstream_commit}..HEAD" -- ggml src include |
+      grep -E '^\+' | grep -F -- "${probe}" >/dev/null || {
+      echo "series: ${family} probe '${probe}' is not added by the ${family} commit" >&2
+      failed=1
+    }
+  done < <(status_entries)
   return "${failed}"
 }
 
