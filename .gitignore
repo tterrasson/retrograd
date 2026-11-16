@@ -3,6 +3,9 @@
 
 # Per-lane build trees left at the repository root by older scripts.
 /target-*/
+
+# Local Cargo config (machine-specific target-dir, credentials).
+/.cargo/
 /crates/retrograd-ffi/runtime/build/
 
 # `cargo sweep -s` stamp, read back by `cargo sweep -f`.
