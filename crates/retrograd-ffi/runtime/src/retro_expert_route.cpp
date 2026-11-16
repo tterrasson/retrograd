@@ -160,8 +160,13 @@ extern "C" int retro_probe_expert_route(
                              "layer's experts and a valid script");
             return -1;
         }
-        retro::expert_route_counter counter(
-                std::vector<uint32_t>(experts_per_layer, experts_per_layer + n_layers), sample_every);
+        // Guarded: experts_per_layer may be null when n_layers is 0, and
+        // pointer arithmetic on a null pointer is not defined even by zero.
+        std::vector<uint32_t> per_layer;
+        if (experts_per_layer) {
+            per_layer.assign(experts_per_layer, experts_per_layer + n_layers);
+        }
+        retro::expert_route_counter counter(per_layer, sample_every);
         *out_probe = {};
         for (size_t i = 0; i < n_events; ++i) {
             const auto & ev = events[i];

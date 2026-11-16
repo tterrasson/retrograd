@@ -3082,6 +3082,36 @@ mod contract_tests {
         }
     }
 
+    #[test]
+    fn the_route_probe_accepts_an_empty_layer_list() {
+        let mut probe = RetroExpertRouteProbe::default();
+        let events = [RetroExpertRouteEvent {
+            event: RETRO_EXPERT_ROUTE_BEGIN,
+            layer: -1,
+            ids: ptr::null(),
+            n_expert_used: 0,
+            n_tokens: 0,
+            row_stride: 0,
+        }];
+        // SAFETY: a null layer list with zero layers and a null counts buffer
+        // with zero counts describe the same empty model.
+        let code = unsafe {
+            retro_probe_expert_route(
+                ptr::null(),
+                0,
+                1,
+                events.as_ptr(),
+                events.len(),
+                &mut probe,
+                ptr::null_mut(),
+                0,
+            )
+        };
+        assert_eq!(code, 0, "{}", last_error());
+        assert_eq!(probe.sampled, 1);
+        assert_eq!(probe.paths, [0, 0, 0]);
+    }
+
     /// The (begin, end) ranges the paging advice hints for one bank.
     fn expert_advise(base: u64, stride: u64, used: &[u8], page: u64) -> Vec<(u64, u64)> {
         let mut ranges = [0_u64; 2 * 8];
