@@ -114,6 +114,7 @@ fn main() {
         "retro_probe.cpp",
         "retro_fused_ce.cpp",
         "retro_decision_probe.cpp",
+        "retro_grouped_loss.cpp",
         "retro_decision.cpp",
         "retro_gguf_metadata.cpp",
         "retro_lora_train.cpp",

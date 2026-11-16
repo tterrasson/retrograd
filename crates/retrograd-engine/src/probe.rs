@@ -785,7 +785,7 @@ fn gefen_variant_id(variant: GefenVariant) -> i32 {
 }
 
 /// A batch of questions and the groups of scores the grouped softmax
-/// cross-entropy reads from it, as `llama_grouped_target` lays them out: group
+/// cross-entropy reads from it, as `retro_grouped_batch` lays them out: group
 /// `g` reads column `columns[g]` of the outputs of the batch tokens
 /// `rows[g*n_opt_max..(g+1)*n_opt_max]`, `-1` padding a shorter group.
 pub struct GroupedGradientCase<'a> {

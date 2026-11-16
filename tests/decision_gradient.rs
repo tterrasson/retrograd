@@ -4,9 +4,9 @@
 //! option, read at the marker token that opens the option, in the column of
 //! the question type, and a softmax over the options of each question. Its
 //! training loss is that softmax's cross-entropy, built over the embeddings
-//! output by `llama_opt_step_grouped`. This file checks that loss and its
-//! gradient on the generated decision model, through every op family of the
-//! graph - LayerNorm with and without bias, the fused erf GEGLU, RoPE and a
+//! output by the runtime and stepped by `llama_opt_step_custom`. This file
+//! checks that loss and its gradient on the generated decision model, through
+//! every op family of the graph - LayerNorm with and without bias, the fused erf GEGLU, RoPE and a
 //! sliding window, the head evaluated once per question type over a row of
 //! `token_types`, the scorer's erf GELU - against an oracle that shares none
 //! of the training graph: the same loss recomputed from `llama_decode`

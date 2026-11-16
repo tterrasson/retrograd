@@ -1,4 +1,5 @@
 #include "retro_runtime.hpp"
+#include "retro_grouped_loss.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -370,7 +371,12 @@ bool ensure_train_preflight(trainer_state & state) {
 
     preflight_data data;
     data.state = &state;
-    const int32_t n_missing = llama_opt_preflight(state.ctx.get(), preflight_callback, &data);
+    // A grouped loss is checked from the graph its steps build.
+    grouped_loss preflight_loss;
+    const llama_opt_loss_builder preflight_builder = preflight_loss.builder();
+    const int32_t n_missing = grouped_loss_enabled(state)
+            ? llama_opt_preflight_custom(state.ctx.get(), &preflight_builder, preflight_callback, &data)
+            : llama_opt_preflight(state.ctx.get(), preflight_callback, &data);
     if (n_missing < 0) {
         set_error("training preflight failed to build the forward graph");
         return false;

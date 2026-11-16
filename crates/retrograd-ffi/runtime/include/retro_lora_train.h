@@ -505,14 +505,15 @@ int retro_fused_sparse_ce_probe(
 
 // The gradient of the grouped softmax cross-entropy - the loss of a model whose
 // answer is read from its embeddings output - against finite differences, for
-// one F32 tensor of a model file. The analytic side is one
-// llama_opt_step_grouped with a zero learning rate, read back from the
+// one F32 tensor of a model file. The analytic side is one grouped training
+// step (llama_opt_step_custom) with a zero learning rate, read back from the
 // optimizer's gradient accumulator; the numeric side recomputes the same loss
 // from llama_decode embeddings in double, with a four-point central difference
 // of step `step` on each listed element. `loss_step` and `loss_decode` are the
 // two losses at the unperturbed weights. `n_missing_backward` is what
-// llama_opt_preflight reports for the model; when it is not zero nothing else
-// is computed. The target fields mean what they mean in llama_grouped_target.
+// the training preflight reports for the model; when it is not zero nothing
+// else is computed. The target fields mean what they mean in
+// retro_grouped_batch.
 typedef struct retro_grouped_gradient_probe {
     uint32_t struct_size;
     const char * model_path;
@@ -3066,10 +3067,9 @@ int retro_trainer_decide(
 
 // One physical step of the grouped softmax cross-entropy: a batch of
 // questions, each its own sequence, and the groups of scores the loss reads
-// from the embeddings output. The target fields mean what they mean in
-// llama_grouped_target: option j of group g is column columns[g] of the output
-// of batch token rows[g*n_opt_max + j] (or its pointer product with the query
-// token pointer_rows[g]), -1 pads, targets sum to 1 per group.
+// from the embeddings output. Option j of group g is column columns[g] of the
+// output of batch token rows[g*n_opt_max + j] (or its pointer product with the
+// query token pointer_rows[g]), -1 pads, targets sum to 1 per group.
 // `outputs` marks exactly the tokens a group reads. The whole batch is one
 // micro-batch (n_tokens <= training.micro_batch). An optimizer update closes
 // every `accumulation_steps` calls, a period that may only change at an update

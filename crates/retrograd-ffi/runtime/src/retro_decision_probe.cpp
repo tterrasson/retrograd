@@ -1,4 +1,5 @@
 #include "retro_runtime.hpp"
+#include "retro_grouped_loss.hpp"
 
 #include <cmath>
 #include <limits>
@@ -202,10 +203,12 @@ int grouped_gradient_probe_impl(retro_grouped_gradient_probe * probe) {
         oparams.checkpoint_every_n_layers = 1;
         oparams.checkpoint_type  = GGML_TYPE_COUNT;
         oparams.optimizer_layout = ggml_opt_default_optimizer_layout();
-        oparams.grouped_loss     = true;
+        oparams.custom_loss      = true;
         llama_opt_init(ctx.get(), model.get(), oparams);
 
-        p.n_missing_backward = llama_opt_preflight(ctx.get(), preflight_ignore, nullptr);
+        grouped_loss preflight_loss;
+        const llama_opt_loss_builder preflight_builder = preflight_loss.builder();
+        p.n_missing_backward = llama_opt_preflight_custom(ctx.get(), &preflight_builder, preflight_ignore, nullptr);
         if (p.n_missing_backward != 0) {
             return 0;
         }
@@ -221,19 +224,21 @@ int grouped_gradient_probe_impl(retro_grouped_gradient_probe * probe) {
             batch.logits[i]    = p.outputs[i] ? 1 : 0;
         }
 
-        llama_grouped_target target {};
-        target.n_groups           = p.n_groups;
-        target.n_opt_max          = p.n_opt_max;
-        target.rows               = p.rows;
-        target.columns            = p.columns;
-        target.targets            = p.targets;
-        target.inv_temperature    = p.inv_temperature;
-        target.accumulation_steps = 1;
-        target.pointer_rows       = p.pointer_rows;
+        grouped_target target;
+        target.n_groups        = p.n_groups;
+        target.n_opt_max       = p.n_opt_max;
+        target.rows            = p.rows;
+        target.columns         = p.columns;
+        target.targets         = p.targets;
+        target.inv_temperature = p.inv_temperature;
+        target.pointer_rows    = p.pointer_rows;
 
         result_owner result;
-        if (!llama_opt_step_grouped(ctx.get(), batch, &target, result.result)) {
-            set_error("llama_opt_step_grouped refused the batch");
+        grouped_loss loss(target, batch);
+        const llama_opt_loss_builder builder = loss.builder();
+        if (!llama_opt_step_custom(ctx.get(), batch, &builder, 1, result.result)) {
+            set_error("the grouped training step refused the batch"
+                    + (loss.error().empty() ? std::string() : ": " + loss.error()));
             return -1;
         }
         double unc = 0.0;

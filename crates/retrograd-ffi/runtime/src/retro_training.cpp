@@ -1,4 +1,5 @@
 #include "retro_runtime.hpp"
+#include "retro_grouped_loss.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -521,7 +522,7 @@ bool ensure_opt_context(trainer_state & state) {
         /*checkpoint_type =*/ checkpoint_ggml_type(state.train_config.checkpoint_dtype),
         /*optimizer_layout =*/ configured_optimizer_layout(state),
         // Explicit for a model that also has a next-token head.
-        /*grouped_loss    =*/ grouped_loss_enabled(state),
+        /*custom_loss     =*/ grouped_loss_enabled(state),
     };
     llama_opt_init(state.ctx.get(), state.model.get(), params);
     // Recorded before the checks below, not after: llama_opt_init asserts that
@@ -1190,15 +1191,16 @@ int train_grouped_impl(
             batch.seq_id[i][0] = data->seq_ids[i];
             batch.logits[i]    = data->outputs[i] ? 1 : 0;
         }
-        llama_grouped_target target {};
-        target.n_groups           = data->n_groups;
-        target.n_opt_max          = data->n_opt_max;
-        target.rows               = data->rows;
-        target.columns            = data->columns;
-        target.targets            = data->targets;
-        target.inv_temperature    = data->inv_temperature;
-        target.accumulation_steps = data->accumulation_steps;
-        target.pointer_rows       = data->pointer_rows;
+        grouped_target target;
+        target.n_groups        = data->n_groups;
+        target.n_opt_max       = data->n_opt_max;
+        target.rows            = data->rows;
+        target.columns         = data->columns;
+        target.targets         = data->targets;
+        target.inv_temperature = data->inv_temperature;
+        target.pointer_rows    = data->pointer_rows;
+        grouped_loss grouped(target, batch);
+        const llama_opt_loss_builder builder = grouped.builder();
 
         // No progress callback: one call is one physical step, and the caller
         // reports it. The scope still restores the scheduler slot and retires
@@ -1207,7 +1209,8 @@ int train_grouped_impl(
         progress_scope callback_scope(step_events);
         state->duty_cycle.begin_window();
         const auto t0 = std::chrono::steady_clock::now();
-        const bool stepped = llama_opt_step_grouped(state->ctx.get(), batch, &target, result);
+        const bool stepped = llama_opt_step_custom(
+                state->ctx.get(), batch, &builder, data->accumulation_steps, result);
         const double seconds = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - t0).count();
         if (state->duty_cycle.enabled()) {
@@ -1215,8 +1218,10 @@ int train_grouped_impl(
             state->duty_cycle.idle_if_needed();
         }
         if (!stepped) {
-            set_error("the grouped training step refused its batch or targets (the reason is in "
-                      "the runtime log)");
+            set_error(grouped.error().empty()
+                    ? std::string("the grouped training step refused its batch (the reason is in "
+                                  "the runtime log)")
+                    : "the grouped training step refused its targets: " + grouped.error());
             return RETRO_DECIDE_INVALID_INPUT;
         }
 
