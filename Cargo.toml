@@ -104,7 +104,6 @@ retrograd-plan = { path = "crates/retrograd-plan" }
 retrograd-run = { path = "crates/retrograd-run", default-features = false }
 retrograd-scenario-gen = { path = "crates/retrograd-scenario-gen" }
 retrograd-serve = { path = "crates/retrograd-serve" }
-retrograd-server = { path = "crates/retrograd-server" }
 retrograd-training = { path = "crates/retrograd-training" }
 retrograd-ui = { path = "crates/retrograd-ui" }
 # Two crates every consumer takes without its default features: the declarations
