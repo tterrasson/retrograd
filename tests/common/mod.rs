@@ -22,6 +22,10 @@ pub mod base_training;
 /// scaffolding, and the parameter/ulp readers.
 pub mod f16_base_training;
 
+/// Harness shared by the `metal_ops_*` integration binaries: the
+/// deterministic-input/Metal-vs-CPU comparators.
+pub mod metal_probe;
+
 use std::{
     fs::{self, OpenOptions},
     io::Write,

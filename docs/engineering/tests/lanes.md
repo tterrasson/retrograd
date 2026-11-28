@@ -223,7 +223,7 @@ Extra `pytest` args can be appended, e.g.
 
 ### `abi` - runtime and kernel contracts, no model
 
-`retrograd-ffi`'s unit tests, `backend_devices`, `metal_ops`, `weighted_ce`,
+`retrograd-ffi`'s unit tests, `backend_devices`, `metal_ops_*`, `weighted_ce`,
 `gated_delta_net_chunked`, `flash_attn_back`, `out_prod_quant`, and the one
 `engine_contracts` case that needs no model. Nothing here loads a model, so it
 never needs the CPU fixture. This is also where the C ABI is pinned:
@@ -238,7 +238,7 @@ selection to both FFI and root tests, including every RIR mode pass. A named
 list is passed as `--features <list>` with the root's defaults kept, as a user
 build would spell it, so the lane reuses that build's native variant.
 
-`metal_ops::acc_preserves_wide_rows_metal_matches_cpu` covers the out-of-place
+`metal_ops_matmul::acc_preserves_wide_rows_metal_matches_cpu` covers the out-of-place
 copy inside `ACC`, including untouched slice tails and rows wider than a Metal
 threadgroup. This is the model-free regression for the decision-training bug:
 incomplete copies of fused QKV gradients poisoned the gradient norm and made
@@ -522,7 +522,7 @@ invocations below directly on such a machine.
 | Binary | What it pins |
 | --- | --- |
 | `backend_devices` | the build links the GPU backend and registers a device (no model) |
-| `metal_ops` | every hand-written Metal training kernel against the CPU reference (no model) |
+| `metal_ops_*` | every hand-written Metal training kernel against the CPU reference, split by op family (no model) |
 | `weighted_ce` | the fork's weighted cross-entropy against an analytic reference, CPU and Metal (no model) |
 | `lora_metal` | trainable LoRA tensors allocated on the Metal buffer, and a short step updating them |
 | `model_offload` | `--device` actually offloads model tensors to the GPU |
@@ -542,7 +542,7 @@ model, asserted **equal** to the CPU's rather than close to it, since an
 off-by-one-ulp rounding is invisible in a loss and fatal in convergence. The
 chained case moves the seed the way a run does.
 
-On Apple hardware the Metal lane is `metal_ops`, `lora_metal`, **`fused_ce`
+On Apple hardware the Metal lane is `metal_ops_*`, `lora_metal`, **`fused_ce`
 and `scoring_logprobs`** - the last two are not Metal-specific by name, but
 they run on whatever GPU is registered: `fused_ce` is the parity coverage for
 the Metal `FUSED_SPARSE_CE` kernels, and `scoring_logprobs` is the parity
@@ -553,7 +553,9 @@ CPU lanes:
 
 ```sh
 RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features metal --release \
-  --test metal_ops --test lora_metal --test fused_ce --test scoring_logprobs \
+  --test metal_ops_attention --test metal_ops_elementwise --test metal_ops_loss \
+  --test metal_ops_matmul --test metal_ops_optimizers --test metal_ops_ssm \
+  --test lora_metal --test fused_ce --test scoring_logprobs \
   -- --test-threads=1
 ```
 
