@@ -121,6 +121,24 @@ fn grammar_constrained_v2_generation_emits_a_json_object() {
     // The listwise verdict schema, the one the local judge actually constrains
     // its generations with: the output must carry `scores`, nothing else.
     let listwise = retrograd_judge::render::prompt::listwise_schema();
+    let rendered = trainer
+        .format_chat_messages(
+            &serde_json::json!([{
+                "role": "user",
+                "content": concat!(
+                    "Score trajectory 0 as correct. Return exactly one score with a one-word ",
+                    "explanation. Reply as JSON, for example ",
+                    r#"{"scores":[{"trajectory_id":0,"explanation":"correct","score":1}]}"#
+                )
+            }])
+            .to_string(),
+            None,
+            true,
+        )
+        .expect("render listwise prompt");
+    let prompt = trainer
+        .tokenize_text(&rendered)
+        .expect("tokenize listwise prompt");
     let mut params = SamplingParamsV2::from(sampling());
     params.max_new_tokens = 128;
     params.grammar_gbnf = Some(
@@ -134,15 +152,11 @@ fn grammar_constrained_v2_generation_emits_a_json_object() {
     let text = trainer
         .detokenize(&rows[0].tokens, false)
         .expect("detokenize");
-    let parsed: serde_json::Value =
-        serde_json::from_str(text.trim()).expect("the listwise-constrained output is JSON");
-    assert!(
-        parsed
-            .get("scores")
-            .and_then(|scores| scores.as_array())
-            .is_some(),
-        "the verdict shape is there: {text}"
-    );
+    let parsed: serde_json::Value = serde_json::from_str(text.trim())
+        .unwrap_or_else(|error| panic!("invalid listwise verdict ({error}): {text}"));
+    let scores = parsed["scores"].as_array().expect("scores array");
+    assert_eq!(scores.len(), 1, "one verdict for one trajectory: {text}");
+    assert_eq!(scores[0]["trajectory_id"], 0);
 }
 
 /// The pointwise scoring primitive: the two label suffixes branch off one
