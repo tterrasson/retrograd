@@ -248,7 +248,8 @@ pub struct TrainConfig {
     /// layer's internals, so it buys the least memory for the same extra
     /// forward. The peak is `boundaries + one segment`, i.e. proportional to
     /// `n_layer / stride + stride`, which bottoms out at `sqrt(n_layer)`;
-    /// [`checkpoint_stride_for`] is that rule, and the resolver narrows it to
+    /// [`checkpoint_stride_for`](super::checkpoint::checkpoint_stride_for) is
+    /// that rule, and the resolver narrows it to
     /// the smallest stride that actually clears the budget.
     pub checkpoint_every_n_layers: u32,
     /// Precision the retained checkpoints are held in. `F16` halves that term at
