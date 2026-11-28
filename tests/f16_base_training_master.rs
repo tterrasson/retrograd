@@ -249,4 +249,3 @@ fn whole_model_master_copy(storage: &Storage, optimizer: OptimizerKind) {
         set.base_entries().count()
     );
 }
-

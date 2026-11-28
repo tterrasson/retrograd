@@ -367,4 +367,3 @@ fn gated_delta_net_back_vulkan_matches_cpu_at_production_head_dim() {
     case.n_seqs = 2;
     gated_delta_net_back_case(&case, 1.0e-4);
 }
-

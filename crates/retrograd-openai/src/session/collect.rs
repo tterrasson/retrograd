@@ -67,18 +67,18 @@ pub(crate) fn collect(
                         choice.reasoning_seen = reasoning_len;
                     }
                 }
-                if token.sampled_logprob.is_some() {
+                if let Some(logprob) = token.sampled_logprob {
                     choice.wants_logprobs = true;
                     // EOG and other special tokens have no piece: they carry
                     // no text, so they are not listed in the logprobs.
                     if !token.piece.is_empty() {
                         choice.logprobs.push(render::SampledLogprob {
-                            piece: token.piece.clone(),
-                            logprob: token.sampled_logprob.unwrap_or(0.0),
+                            piece: token.piece,
+                            logprob,
                             top: token
                                 .top_logprobs
-                                .iter()
-                                .map(|top| (top.token, top.logprob, top.piece.clone()))
+                                .into_iter()
+                                .map(|top| (top.token, top.logprob, top.piece))
                                 .collect(),
                         });
                     }

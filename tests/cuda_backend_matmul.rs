@@ -142,4 +142,3 @@ fn out_prod_all_dequant_types_cuda_match_cpu() {
     common::assert_out_prod_all_dequant_types_match_cpu("cuda");
     common::assert_out_prod_extra_types_match_cpu(true, "cuda");
 }
-

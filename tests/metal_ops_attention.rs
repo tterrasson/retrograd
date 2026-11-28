@@ -175,4 +175,3 @@ fn flash_attn_back_metal_covers_f32_kv_cache() {
     // Offset gradient window, multi-stream.
     compare_flash_attn_back_kv(10, 128, 128, 4, 24, 4, 2, 2, Some((4, 8)), true, 2.0e-5);
 }
-

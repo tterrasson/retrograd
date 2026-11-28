@@ -58,6 +58,11 @@ impl<B: DecodeBackend> Scheduler<B> {
         }
     }
 
+    /// Whether the loaded adapter with this name can be selected per decode row.
+    pub fn has_row_adapter(&self, name: &str) -> bool {
+        self.row_adapters.contains_key(name)
+    }
+
     /// Registers the adapter `name` (a LoRA checkpoint of the backend's base
     /// model). Served per row when the backend can - its requests then share
     /// steps with the others and its prefixes live in their own namespace -
@@ -134,11 +139,11 @@ impl<B: DecodeBackend> Scheduler<B> {
 
     /// The serialized adapter a request needs active on the backend: its
     /// named adapter, or `None` for the base model and every per-row adapter.
-    pub(crate) fn serial_adapter(&self, request: &Request) -> Option<String> {
+    pub(crate) fn serial_adapter<'r>(&self, request: &'r Request) -> Option<&'r str> {
         request
             .adapter
-            .clone()
-            .filter(|name| !self.row_adapters.contains_key(name))
+            .as_deref()
+            .filter(|&name| !self.has_row_adapter(name))
     }
 
     /// Makes `wanted` the backend's active adapter when it is not already:

@@ -168,4 +168,3 @@ fn cast_matches_reference(device: Device) {
         );
     }
 }
-

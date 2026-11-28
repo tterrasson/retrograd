@@ -370,6 +370,24 @@ fn two_names_for_one_allocation_produce_one_update() {
     )));
 }
 
+#[test]
+fn unknown_storage_ids_do_not_make_tensors_aliases() {
+    let mut inventory = inventory();
+    for tensor in &mut inventory.tensors {
+        tensor.storage_id = 0;
+    }
+    let set = resolve_base(
+        &inventory,
+        TrainablePolicy::Full,
+        &TrainableSelector::default(),
+    )
+    .unwrap();
+
+    assert_eq!(set.entries.len(), inventory.tensors.len() - 2);
+    assert!(names(&set).contains(&OUTPUT_HEAD));
+    assert_eq!(set.exclusions.len(), 2);
+}
+
 /// An unlisted tensor is left alone and named in the exclusions, not
 /// trained just because it is F32 and unfrozen.
 #[test]

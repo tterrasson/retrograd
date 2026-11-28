@@ -223,10 +223,12 @@ Extra `pytest` args can be appended, e.g.
 
 ### `abi` - runtime and kernel contracts, no model
 
-`retrograd-ffi`'s unit tests, `backend_devices`, `metal_ops_*`, `weighted_ce`,
-`gated_delta_net_chunked`, `flash_attn_back`, `out_prod_quant`, and the one
-`engine_contracts` case that needs no model. Nothing here loads a model, so it
-never needs the CPU fixture. This is also where the C ABI is pinned:
+`retrograd-ffi`'s unit tests, `backend_devices`, `optimizer_descriptor`,
+`metal_ops_*`, `weighted_ce`, the top-K parity cases in `fused_ce`,
+`gated_delta_net_chunked`, `flash_attn_back`, `out_prod_quant`, `rir_probe`,
+`rir_quant_oracle`, and the missing-model error case in `engine_contracts`.
+The lane runs without a model fixture.
+
 `contract_tests::c_struct_layouts_match_the_published_header` asserts the size,
 alignment and field offsets of every `#[repr(C)]` struct in `retrograd-ffi`, and
 the error paths of the introspection entry points (`retro_read_model_info`) are
@@ -278,7 +280,7 @@ capabilities, PPO/GRPO, checkpoint/resume, `engine_contracts`,
 independent F64 oracles, on the generated fixture), `fixed_reference` (which
 includes the quantized-anchor measurement: a Q8_0 anchor against its own F32
 twin, on identical tokens, which is what the Q8_0 generated fixture exists
-for), the `f16_base_training_*` binaries (below), the CPU-only
+for), the `base_training_*` and `f16_base_training_*` binaries, the CPU-only
 LoRA/generation/parity tests, and
 `retrograd-server`'s `tests/e2e_cpu.rs`. The root test binaries are built with
 `--no-default-features --features agent,cli` - `cli` because `tests/cli.rs` and
@@ -318,14 +320,20 @@ non-F32 fixture is also the mixed case where one run marks both precisions.
 Editing the generator means regenerating the family and updating `sha256` and
 `size_bytes` in each manifest, in the same commit.
 
-The `f16_base_training_*` binaries are the base-dtype lane, one per question:
-`f16_base_training_admission`, `_master`, `_rounding`, `_parity`,
-`_stability` and `_resume` - admission, one-step parity
-against the F32 twin, 2000 steps of stability and a bit-for-bit resume, plus
-the update step's rounding driven through the probe with no model. They run
-every (storage, optimizer, device, master copy) case this build can reach and
-skips a case with no row in `BASE_DTYPE_TABLE`, so a CPU build runs the CPU
-column and a `--features cuda` build adds the GPU column where a row exists.
+The base-dtype lane splits its checks across six binaries.
+
+| Binary | Coverage |
+| --- | --- |
+| `f16_base_training_admission` | Fixture pairs, backend admission, and whether the stored weights move |
+| `f16_base_training_master` | Master-copy allocation and storage rounded from the master |
+| `f16_base_training_rounding` | Model-free probes of rounding and storage casts |
+| `f16_base_training_parity` | One training step against the F32 twin |
+| `f16_base_training_stability` | Stability over 2000 steps |
+| `f16_base_training_resume` | Checkpoint restore and bit-for-bit continuation |
+
+The matrix-driven cases vary storage, optimizer, device and master copy
+according to `BASE_DTYPE_TABLE`. A CPU build runs the CPU column. A
+`--features cuda` build adds the GPU column where a row exists.
 Three cases sit outside the product: Muon, named per parameter so its fallback
 to AdamW does not answer, has to refuse with the F32-only reason; the store of
 a master-copy run has to be that run's own master rounded once, which is an
@@ -533,7 +541,7 @@ invocations below directly on such a machine.
 | `gefen_ops` | the two Gefen ops driven directly: the op-level edge cases, and CPU against device on identical inputs (no model) |
 | `vulkan_backend_*` | Vulkan registration, isolated ops by family, model offload, LoRA placement, a minimal training step |
 | `cuda_backend_*` | CUDA registration, CPU against CUDA op parity by family, model offload, LoRA placement, the training preflight |
-| `f16_base_training_*` | the base-dtype lane's four questions, per storage precision, per optimizer and per update path, on the device as well as on the CPU - the row it reads has all four columns |
+| `f16_base_training_*` | base-dtype admission, master copies, rounding, parity, stability and resume on both CPU and the registered GPU |
 
 Each backend lane also carries `{f16,bf16}_adamw_<backend>_kernel_matches_cpu`,
 `half_precision_sgd_<backend>_kernel_matches_cpu` and their chained-step
@@ -548,8 +556,7 @@ they run on whatever GPU is registered: `fused_ce` is the parity coverage for
 the Metal `FUSED_SPARSE_CE` kernels, and `scoring_logprobs` is the parity
 coverage for the on-device gather of behavior log-probabilities against the
 host oracle ([sampling path](../optims/SAMPLING#device-side-target-logprob-extraction)).
-Both skip themselves without a GPU device, which is why neither belongs to the
-CPU lanes:
+These GPU parity cases skip themselves without a GPU device.
 
 ```sh
 RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features metal --release \
@@ -559,12 +566,9 @@ RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features metal --release \
   -- --test-threads=1
 ```
 
-`device_memory` and the base-training export cases need the CPU fixtures rather
-than a device-specific model, so they take the lane's fixture variables and run
-beside the list above. Every GPU case in both binaries skips itself without a
-device. Two invocations rather than one: a libtest filter applies to every
-selected binary, and `base_training_export` needs one to keep the rest of that binary
-- which belongs to the CPU lane - out of the GPU run.
+`device_memory` and the `device_resident` export cases use the CPU lane's
+fixtures. Their GPU cases skip themselves without a device. Run the export
+binary separately so its `device_resident` filter applies only to that binary.
 
 ```sh
 export RETRO_REQUIRE_GPU_RESIDENT=1
@@ -574,6 +578,9 @@ cargo test --features metal --test device_memory -- --test-threads=1
 cargo test --features metal --test base_training_export -- --test-threads=1 device_resident
 cargo test --features metal --test muon_gefen -- --test-threads=1
 ```
+
+When `RETRO_QWEN3NEXT_TEST_MODEL` is set, run the hybrid model export with
+`cargo test --features metal --test base_training_export real_hybrid -- --test-threads=1`.
 
 `muon_gefen` runs whole on both lanes: its seven CPU cases are the algorithm
 oracles, and the two GPU ones skip themselves without a device. The GPU oracle

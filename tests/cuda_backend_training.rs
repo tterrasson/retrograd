@@ -340,4 +340,3 @@ fn minimal_lora_step_updates_only_the_adapter_on_cuda() {
     assert!(metrics.train_loss.is_finite(), "{metrics:?}");
     assert!(metrics.eval_loss.is_finite());
 }
-

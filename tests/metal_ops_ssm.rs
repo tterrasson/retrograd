@@ -339,4 +339,3 @@ fn conv_rs_gather_metal_matches_cpu() {
     conv_rs_gather_case(3, 8, 5);
     conv_rs_gather_case(3, 2, 6);
 }
-

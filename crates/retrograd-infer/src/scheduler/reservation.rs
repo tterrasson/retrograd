@@ -171,7 +171,8 @@ impl<B: DecodeBackend> Scheduler<B> {
             true => self
                 .queue
                 .front()
-                .and_then(|queued| self.serial_adapter(&queued.request)),
+                .and_then(|queued| self.serial_adapter(&queued.request))
+                .map(str::to_owned),
             false => self.active_adapter.clone(),
         };
         // Partition the queue for this pass: only candidates (same adapter as
@@ -181,7 +182,7 @@ impl<B: DecodeBackend> Scheduler<B> {
         let mut rest = VecDeque::new();
         let queue = std::mem::take(&mut self.queue);
         for queued in queue {
-            if self.serial_adapter(&queued.request) == target {
+            if self.serial_adapter(&queued.request) == target.as_deref() {
                 candidates.push_back(queued);
             } else {
                 rest.push_back(queued);

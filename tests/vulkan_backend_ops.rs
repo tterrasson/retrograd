@@ -41,7 +41,6 @@ fn compare_binary_op(
     assert_close(op, &cpu, &vulkan, tolerance);
 }
 
-
 #[cfg(retro_vulkan)]
 #[test]
 fn vulkan_build_registers_a_vulkan_gpu() {
@@ -168,4 +167,3 @@ fn get_rows_back_vulkan_matches_cpu_in_isolation() {
     .expect("Vulkan get_rows_back probe");
     assert_close(ProbeOp::GetRowsBack, &cpu, &vulkan, 1.0e-6);
 }
-

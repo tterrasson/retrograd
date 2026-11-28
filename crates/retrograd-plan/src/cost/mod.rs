@@ -1,9 +1,10 @@
 //! The memory cost model.
 //!
-//! A pure function of the model geometry, the training configuration and the
-//! workload. No device, no model file, no allocation - which is what lets the
-//! bulk of the resolver's coverage live in the fast lane, and what lets the CLI
-//! and the profiler ask the same question without a server.
+//! [`estimate()`] computes memory costs from the model geometry, training
+//! configuration, workload and calibration. The CLI, server and profiler share
+//! this calculation. It takes resolved metadata and can run without loading a
+//! model or opening a device. [`MemoryEstimate::resources`] builds the
+//! per-phase breakdown for reporting.
 //!
 //! **It is deliberately conservative.** At equal uncertainty it overestimates: a
 //! run that starts smaller than necessary is a disappointment, an OOM at update
@@ -11,10 +12,8 @@
 //! than a formula, that is said in place, and the calibration pass (step 6)
 //! replaces it with what this machine actually did.
 //!
-//! **Every byte figure in this module is computed with `product` and `total`**,
-//! and that is what makes the paragraph above true at the edges as well as in the
-//! middle. See their documentation for why plain `*` was the one arithmetic in
-//! this module that could round the wrong way.
+//! Byte formulas use saturating `product` and `total` helpers where unchecked
+//! arithmetic could wrap and underestimate the memory budget.
 //!
 //! One responsibility per file, by cost post: `kv` owns the cache posts
 //! (optimizer and generation KV, recurrent state), `compute` the transient
@@ -35,9 +34,9 @@ mod inference;
 mod kv;
 mod posts;
 mod resident;
-mod trainable;
 #[cfg(test)]
 mod tests;
+mod trainable;
 mod workload;
 
 pub use estimate::*;

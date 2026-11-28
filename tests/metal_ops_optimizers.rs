@@ -239,4 +239,3 @@ fn half_precision_sgd_metal_matches_cpu_across_chained_steps() {
         );
     }
 }
-

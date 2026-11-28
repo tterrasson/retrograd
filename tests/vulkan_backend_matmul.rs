@@ -206,4 +206,3 @@ fn out_prod_quant_vulkan_native_is_independent_of_the_cuda_budget() {
     }
     common::assert_out_prod_quant_budget_independent(true, "vulkan");
 }
-

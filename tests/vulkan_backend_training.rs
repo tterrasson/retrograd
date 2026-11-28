@@ -5,7 +5,10 @@ mod common;
 #[cfg(retro_vulkan)]
 use common::vulkan_probe::*;
 #[cfg(retro_vulkan)]
-use retrograd::{Device, LoraConfig, ProbeInputs, ProbeOp, SamplingParams, TargetSet, TrainConfig, Trainer, probe_op};
+use retrograd::{
+    Device, LoraConfig, ProbeInputs, ProbeOp, SamplingParams, TargetSet, TrainConfig, Trainer,
+    probe_op,
+};
 
 #[cfg(retro_vulkan)]
 fn small_config(device: Device) -> TrainConfig {
@@ -680,4 +683,3 @@ fn wide_micro_batch_trains_without_losing_the_device_on_vulkan() {
         .expect("a 256-token fused CE node must not lose the device");
     assert!(metrics.train_loss.is_finite(), "{metrics:?}");
 }
-

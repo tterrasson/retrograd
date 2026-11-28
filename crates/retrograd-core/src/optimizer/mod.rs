@@ -10,10 +10,9 @@
 //! before the graph exists, so it can be compared against the table the
 //! runtime actually allocates after `llama_opt_init`.
 //!
-//! Nothing here allocates. `state_bytes` is a storage formula, not a fit
-//! guarantee: backend alignment, padding, the AdamW fallback of an ineligible
-//! tensor and the optimizer's own scratch are added by the caller that knows
-//! them.
+//! The byte-counting methods compute persistent slot sizes without allocating
+//! the slots. [`OptimizerPlan`] materializes the expected table as host-side
+//! metadata. A fit estimate also needs backend alignment, padding and scratch.
 //!
 //! One file per algorithm: `adamw`, `sgd`, `muon` and `gefen` each own their
 //! hyperparameter table, their slot definitions, their eligibility rule and

@@ -17,6 +17,8 @@ set(LLAMA_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_APP      OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_UI       OFF CACHE BOOL "" FORCE)
+# The reference server is only used through its API.
+set(LLAMA_USE_PREBUILT_UI OFF CACHE BOOL "" FORCE)
 
 # The CPU backend is built as crates/retrograd-ffi/build.rs builds it: no BLAS,
 # no Accelerate, no host-specific instructions. llama.cpp's defaults route

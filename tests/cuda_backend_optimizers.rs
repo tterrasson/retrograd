@@ -183,4 +183,3 @@ fn half_precision_sgd_cuda_matches_cpu_across_chained_steps() {
         );
     }
 }
-

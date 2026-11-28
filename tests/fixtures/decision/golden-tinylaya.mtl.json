@@ -4,8 +4,29 @@
   "sha256": "a8b2b8f7fe6b7e10a884c55bf72362b0a8701e40dc3f332831d58246e5fa0b70",
   "architecture": "modern-bert",
   "decision_type": "laya",
+  "n_embd_out": 3,
   "max_head_tokens": 192,
-  "n_embd_out": 3
+  "readout": {
+   "labels": [],
+   "label_texts": [],
+   "marker": 50284,
+   "sep": 50282,
+   "marker_text": "[MASK]",
+   "quoted_spellings": [],
+   "n_options_max": 255,
+   "temperatures": {
+    "choice": 1.6369030475616455,
+    "choice.11": 0.10058300197124481,
+    "choice.2": 1.9063559770584106,
+    "choice.3_5": 1.760151982307434,
+    "choice.6_10": 1.0000159740447998,
+    "noul": 1.9833999872207642,
+    "noul.2": 1.9833999872207642,
+    "score": 1.2514300346374512,
+    "score.3_5": 1.2514300346374512
+   },
+   "score_bias": {}
+  }
  },
  "backend": "mtl",
  "requests": [
@@ -15,6 +36,7 @@
    "questions": [
     {
      "id": "intent",
+     "variant": 0,
      "prompt": "[CLS]choice question: What does the customer want?[SEP][MASK] refund: wants money back[MASK] cancel: wants to cancel an order[MASK] track: wants to know where an order is[MASK] other: anything else[SEP]{\"message\": \"Hi, I was charged twice for my order #4471 and I want a refund.\", \"plan\": \"pro\", \"order\": {\"id\": 4471, \"items\": [\"phone case\", \"charger\"]}}[SEP]",
      "rendered_tokens": [
       50281,
@@ -209,6 +231,12 @@
       35
      ],
      "column": 0,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.512717068195343,
       0.5205550193786621,
@@ -218,6 +246,7 @@
     },
     {
      "id": "urgent",
+     "variant": 0,
      "prompt": "[CLS]noul question: Does this need a human within the hour?[SEP][MASK] false: no, the statement does not hold[MASK] true: yes, the statement holds[SEP]{\"message\": \"Hi, I was charged twice for my order #4471 and I want a refund.\", \"plan\": \"pro\", \"order\": {\"id\": 4471, \"items\": [\"phone case\", \"charger\"]}}[SEP]",
      "rendered_tokens": [
       50281,
@@ -396,6 +425,12 @@
       25
      ],
      "column": 2,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.598175048828125,
       0.6056392788887024
@@ -403,6 +438,7 @@
     },
     {
      "id": "frustration",
+     "variant": 0,
      "prompt": "[CLS]score question: How frustrated is the customer?[SEP][MASK] level 0: calm[MASK] level 1: mildly annoyed[MASK] level 2: annoyed[MASK] level 3: angry[SEP]{\"message\": \"Hi, I was charged twice for my order #4471 and I want a refund.\", \"plan\": \"pro\", \"order\": {\"id\": 4471, \"items\": [\"phone case\", \"charger\"]}}[SEP]",
      "rendered_tokens": [
       50281,
@@ -581,6 +617,12 @@
       27
      ],
      "column": 1,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.8975769877433777,
       0.887852668762207,
@@ -590,6 +632,7 @@
     },
     {
      "id": "refund",
+     "variant": 0,
      "prompt": "[CLS]noul question: Is a refund requested?[SEP][MASK] false: no money back is asked[MASK] true: money back is asked[SEP]{\"message\": \"Hi, I was charged twice for my order #4471 and I want a refund.\", \"plan\": \"pro\", \"order\": {\"id\": 4471, \"items\": [\"phone case\", \"charger\"]}}[SEP]",
      "rendered_tokens": [
       50281,
@@ -754,6 +797,12 @@
       19
      ],
      "column": 2,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.5861557722091675,
       0.5954082608222961
@@ -761,6 +810,7 @@
     },
     {
      "id": "team",
+     "variant": 0,
      "prompt": "[CLS]choice question: Which team?[SEP][MASK] billing[MASK] shipping[MASK] technical[MASK] sales[MASK] legal[MASK] returns[MASK] fraud[MASK] accounts[MASK] retention[MASK] other[SEP]{\"message\": \"Hi, I was charged twice for my order #4471 and I want a refund.\", \"plan\": \"pro\", \"order\": {\"id\": 4471, \"items\": [\"phone case\", \"charger\"]}}[SEP]",
      "rendered_tokens": [
       50281,
@@ -937,6 +987,12 @@
       26
      ],
      "column": 0,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.5611366033554077,
       0.5578658580780029,
@@ -1019,6 +1075,7 @@
    "questions": [
     {
      "id": "route",
+     "variant": 0,
      "prompt": "[CLS]choice question: Which team should handle this?[SEP][MASK] billing: payments and refunds[MASK] shipping[MASK] technical[SEP]I was charged twice for my order last week and nobody has replied.[SEP]",
      "rendered_tokens": [
       50281,
@@ -1106,6 +1163,12 @@
       20
      ],
      "column": 0,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.5318577885627747,
       0.5298953652381897,
@@ -1114,6 +1177,7 @@
     },
     {
      "id": "urgency",
+     "variant": 0,
      "prompt": "[CLS]score question: How urgent is this?[SEP][MASK] level 0: can wait[MASK] level 1: this week[MASK] level 2: today[MASK] level 3: right now[SEP]I was charged twice for my order last week and nobody has replied.[SEP]",
      "rendered_tokens": [
       50281,
@@ -1224,6 +1288,12 @@
       27
      ],
      "column": 1,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.873044490814209,
       0.871454119682312,
@@ -1233,6 +1303,7 @@
     },
     {
      "id": "angry",
+     "variant": 0,
      "prompt": "[CLS]noul question: Is the customer angry?[SEP][MASK] false: no, the statement does not hold[MASK] true: yes, the statement holds[SEP]I was charged twice for my order last week and nobody has replied.[SEP]",
      "rendered_tokens": [
       50281,
@@ -1333,6 +1404,12 @@
       21
      ],
      "column": 2,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.5536811947822571,
       0.5648462772369385
@@ -1385,6 +1462,7 @@
    "questions": [
     {
      "id": "broken",
+     "variant": 0,
      "prompt": "[CLS]noul question: Does the text contain a <mask> placeholder left unfilled?[SEP][MASK] false: no, the statement does not hold[MASK] true: yes, the statement holds[SEP]The form says <mask> where the order number should be, and the <mask> field is empty.[SEP]",
      "rendered_tokens": [
       50281,
@@ -1517,6 +1595,12 @@
       29
      ],
      "column": 2,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.5829038619995117,
       0.5914728045463562
@@ -1524,6 +1608,7 @@
     },
     {
      "id": "kind",
+     "variant": 0,
      "prompt": "[CLS]choice question: What kind of <mask> is this?[SEP][MASK] bug: a defect, shown as <mask> in the page[MASK] question[MASK] <mask>: an unknown kind[SEP]The form says <mask> where the order number should be, and the <mask> field is empty.[SEP]",
      "rendered_tokens": [
       50281,
@@ -1657,6 +1742,12 @@
       30
      ],
      "column": 0,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.5356299877166748,
       0.5386815667152405,
@@ -1693,6 +1784,7 @@
    "questions": [
     {
      "id": "route",
+     "variant": 0,
      "prompt": "[CLS]choice question: Which team should handle this message?[SEP][MASK] team_00: The team in charge of billing and invoices. It handles every message about billing and invoices, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about billing and invoices was closed without a satisfying answer.[MASK] team_01: The team in charge of shipping delays. It handles every message about shipping delays, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about shipping delays was closed without a satisfying answer.[MASK] team_02: The team in charge of damaged goods. It handles every message about damaged goods, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about damaged goods was closed without a satisfying answer.[MASK] team_03: The team in charge of account access. It handles every message about account access, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about account access was closed without a satisfying answer.[MASK] team_04: The team in charge of password resets. It handles every message about password resets, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about password resets was closed without a satisfying answer.[MASK] team_05: The team in charge of subscription changes. It handles every message about subscription changes, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about subscription changes was closed without a satisfying answer.[MASK] team_06: The team in charge of refund requests. It handles every message about refund requests, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about refund requests was closed without a satisfying answer.[MASK] team_07: The team in charge of fraud reports. It handles every message about fraud reports, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about fraud reports was closed without a satisfying answer.[MASK] team_08: The team in charge of warranty claims. It handles every message about warranty claims, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about warranty claims was closed without a satisfying answer.[MASK] team_09: The team in charge of product questions. It handles every message about product questions, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about product questions was closed without a satisfying answer.[MASK] team_10: The team in charge of technical outages. It handles every message about technical outages, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about technical outages was closed without a satisfying answer.[MASK] team_11: The team in charge of mobile application crashes. It handles every message about mobile application crashes, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about mobile application crashes was closed without a satisfying answer.[MASK] team_12: The team in charge of data export. It handles every message about data export, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about data export was closed without a satisfying answer.[MASK] team_13: The team in charge of privacy requests. It handles every message about privacy requests, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about privacy requests was closed without a satisfying answer.[MASK] team_14: The team in charge of legal notices. It handles every message about legal notices, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about legal notices was closed without a satisfying answer.[MASK] team_15: The team in charge of partnership offers. It handles every message about partnership offers, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about partnership offers was closed without a satisfying answer.[MASK] team_16: The team in charge of press inquiries. It handles every message about press inquiries, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about press inquiries was closed without a satisfying answer.[MASK] team_17: The team in charge of job applications. It handles every message about job applications, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about job applications was closed without a satisfying answer.[MASK] team_18: The team in charge of feedback and suggestions. It handles every message about feedback and suggestions, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about feedback and suggestions was closed without a satisfying answer.[MASK] team_19: The team in charge of everything else. It handles every message about everything else, including follow-ups, escalations from the first line of support, and the reports that customers send after a previous ticket about everything else was closed without a satisfying answer.[SEP]My parcel arrived with the screen cracked and I want a replacement before the weekend.[SEP]",
      "rendered_tokens": [
       50281,
@@ -3059,6 +3151,12 @@
       164
      ],
      "column": 0,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.4810444712638855,
       0.48887211084365845,
@@ -3125,6 +3223,7 @@
    "questions": [
     {
      "id": "rating",
+     "variant": 0,
      "prompt": "[CLS]score question: Rate the overall experience described by the reviewer.[SEP][MASK] level 0: level 0: disastrous[MASK] level 1: level 1: very bad[MASK] level 2: level 2: bad[MASK] level 3: level 3: poor[MASK] level 4: level 4: below average[MASK] level 5: level 5: average[MASK] level 6: level 6: decent[MASK] level 7: level 7: good[MASK] level 8: level 8: very good[MASK] level 9: level 9: perfect[SEP][\"The meal was cold.\", \"The waiter was rude.\", \"But the dessert was excellent.\"][SEP]",
      "rendered_tokens": [
       50281,
@@ -3381,6 +3480,12 @@
       89
      ],
      "column": 1,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.9178674817085266,
       0.9128208756446838,
@@ -3439,6 +3544,7 @@
    "questions": [
     {
      "id": "dept",
+     "variant": 0,
      "prompt": "[CLS]choice question: Read the conversation carefully and decide which department should take over, considering the history of the account, the tone of the customer, the products mentioned, and any legal or financial exposure that the company could face if the request is mishandled or delayed beyond the agreed delays. Read the conversation carefully and decide which department should take over, considering the history of the account, the tone of the customer, the products mentioned, and any legal or financial exposure that the company could face if the request is mishandled or delayed beyond the agreed delays. Read the conversation carefully and decide which department should take over, considering the history of the account, the tone of the customer, the products mentioned, and any legal or financial exposure that the company could face if the request is mishandled or delayed beyond the agreed delays.[SEP][MASK] billing: The billing department, which deals with every case that involves billing matters, from the first contact to the final resolution of the file.[MASK] legal: The legal department, which deals with every case that involves legal matters, from the first contact to the final resolution of the file.[MASK] retention: The retention department, which deals with every case that involves retention matters, from the first contact to the final resolution of the file.[MASK] shipping: The shipping department, which deals with every case that involves shipping matters, from the first contact to the final resolution of the file.[MASK] support: The support department, which deals with every case that involves support matters, from the first contact to the final resolution of the file.[MASK] management: The management department, which deals with every case that involves management matters, from the first contact to the final resolution of the file.[SEP]I have been waiting three weeks for a refund on a cancelled order and I will contact my bank.[SEP]",
      "rendered_tokens": [
       50281,
@@ -4032,6 +4138,12 @@
       165
      ],
      "column": 0,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.47754186391830444,
       0.48665356636047363,
@@ -4070,6 +4182,7 @@
    "questions": [
     {
      "id": "dept",
+     "variant": 0,
      "prompt": "[CLS]choice question: Read the conversation carefully and decide which department should take over, considering the history of the account, the tone of the customer, the products mentioned, and any legal or financial exposure that the company could face if the request is mishandled or delayed beyond the agreed delays. Read the conversation carefully and decide which department should take over, considering the history of the account, the tone of the customer, the products mentioned, and any legal or financial exposure that the company could face if the request is mishandled or delayed beyond the agreed delays. Read the conversation carefully and decide which department should take over, considering the history of the account, the tone of the customer, the products mentioned, and any legal or financial exposure that the company could face if the request is mishandled or delayed beyond the agreed delays.[SEP][MASK] billing: The billing department, which deals with every case that involves billing matters, from the first contact to the final resolution of the file.[MASK] legal: The legal department, which deals with every case that involves legal matters, from the first contact to the final resolution of the file.[MASK] retention: The retention department, which deals with every case that involves retention matters, from the first contact to the final resolution of the file.[MASK] shipping: The shipping department, which deals with every case that involves shipping matters, from the first contact to the final resolution of the file.[MASK] support: The support department, which deals with every case that involves support matters, from the first contact to the final resolution of the file.[MASK] management: The management department, which deals with every case that involves management matters, from the first contact to the final resolution of the file.[SEP]I have been waiting three weeks for a refund on a cancelled order and I will contact my bank.[SEP]",
      "rendered_tokens": [
       50281,
@@ -4810,6 +4923,12 @@
       312
      ],
      "column": 0,
+     "pointer": -1,
+     "labels": [],
+     "label_groups": [],
+     "order": [],
+     "n_scores": 0,
+     "pooled": false,
      "scores": [
       0.498776912689209,
       0.5072895288467407,

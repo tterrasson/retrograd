@@ -196,8 +196,7 @@ impl DeviceLease for Switch {
 }
 
 #[tokio::test]
-async fn the_same_weights_answer_without_a_reload_and_an_adapter_switch_does_not_reload_the_base()
- {
+async fn the_same_weights_answer_without_a_reload_and_an_adapter_switch_does_not_reload_the_base() {
     let loader = FakeLoader::default();
     let session = Session::new(
         Arc::new(loader.clone()),

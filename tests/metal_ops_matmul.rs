@@ -575,4 +575,3 @@ fn out_prod_metal_timing() {
         );
     }
 }
-

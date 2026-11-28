@@ -527,4 +527,3 @@ fn gated_delta_net_back_cuda_bf16_gemm_mode_has_bounded_error() {
         gdn_assert_agrees(&case, &f32, &bf16, TOLERANCE);
     }
 }
-

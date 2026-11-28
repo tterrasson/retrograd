@@ -523,4 +523,3 @@ fn flash_attn_back_vulkan_covers_f32_kv_cache() {
     // Offset gradient window, multi-stream.
     compare_flash_attn_back_kv_f32(128, 128, 4, 24, 4, 2, 2, Some((4, 8)), 5.0e-5);
 }
-

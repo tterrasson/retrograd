@@ -99,7 +99,7 @@ impl<'k> Lowerer<'k> {
         }
     }
 
-    /// Unblocked element address: Σ idx[d]·nb[d]. Independent of the element
+    /// Unblocked element address `Σ idx[d]·nb[d]`. Independent of the element
     /// type, because `nb[]` is in bytes - an F16 argument carries `nb[0] == 2`
     /// and the same sum addresses it.
     pub(crate) fn f32_addr(idx_vars: &[VarId]) -> Vec<AddrTerm> {

@@ -475,3 +475,27 @@ fn validate_chat_jsonl_refuses_an_empty_file() {
     let error = validate_chat_jsonl(&path).unwrap_err();
     assert!(error.to_string().contains("contains no JSONL records"));
 }
+
+#[test]
+fn validate_chat_jsonl_counts_past_the_diagnostic_cap() {
+    let mut source = "not json\r\n".repeat(MAX_COLLECTED_RECORD_ERRORS - 1);
+    source.push_str("\r\nnot json");
+    let (_tmp, path) = temp_file("validation-cap", &source);
+    let validation = validate_chat_jsonl(&path).unwrap();
+
+    assert_eq!(validation.total, MAX_COLLECTED_RECORD_ERRORS + 1);
+    assert_eq!(validation.errors.len(), MAX_COLLECTED_RECORD_ERRORS);
+    let last = validation.errors.last().unwrap();
+    assert_eq!(last.line, MAX_COLLECTED_RECORD_ERRORS);
+    assert_eq!(last.kind, RecordErrorKind::EmptyRecord);
+}
+
+#[test]
+fn validate_chat_jsonl_reports_invalid_utf8_as_an_io_error() {
+    let (_tmp, path) = temp_file("validation-encoding", "");
+    std::fs::write(&path, b"not json\n\xff").unwrap();
+    assert!(matches!(
+        validate_chat_jsonl(&path),
+        Err(retrograd_core::Error::Io(error)) if error.kind() == std::io::ErrorKind::InvalidData
+    ));
+}

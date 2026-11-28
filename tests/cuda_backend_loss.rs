@@ -5,7 +5,10 @@ mod common;
 #[cfg(retro_cuda)]
 use common::cuda_probe::*;
 #[cfg(retro_cuda)]
-use retrograd::{FusedCeProbeInputs, FusedCeProbeShape, FusedCeWeightType, ProbeInputs, ProbeOp, fused_sparse_ce_probe, probe_op};
+use retrograd::{
+    FusedCeProbeInputs, FusedCeProbeShape, FusedCeWeightType, ProbeInputs, ProbeOp,
+    fused_sparse_ce_probe, probe_op,
+};
 
 #[cfg(retro_cuda)]
 #[test]
@@ -79,7 +82,6 @@ fn cross_entropy_loss_back_cuda_matches_cpu_in_isolation() {
     .expect("CUDA cross_entropy_loss_back probe");
     assert_close(ProbeOp::CrossEntropyLossBack, &cpu, &cuda, 1.0e-5);
 }
-
 
 #[cfg(retro_cuda)]
 #[test]
@@ -241,4 +243,3 @@ fn fused_sparse_ce_cuda_decodes_a_quantized_head_in_kernel() {
 // Model-dependent placement/training tests. They require a small GGUF fixture
 // (RETRO_CUDA_TEST_MODEL, defaulting to the in-repo CPU fixture) and skip when
 // it is not present.
-

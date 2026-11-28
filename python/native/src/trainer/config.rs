@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 
 use retrograd::{
     DEFAULT_CE_SEQ_CHUNK, DEFAULT_CHECKPOINT_STRIDE, RolloutAdmission, SharedPrefixFanout,
-    TrainConfig, Trainer, TrainableRunConfig,
+    TrainConfig, TrainableRunConfig, Trainer,
 };
 
 use super::PyTrainer;

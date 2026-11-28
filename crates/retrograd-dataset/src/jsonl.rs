@@ -2,6 +2,7 @@
 //! with each problem pinned to its line.
 
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use retrograd_core::{Error, Result};
@@ -27,8 +28,8 @@ retrograd_core::wire_enum! {
         /// The line does not parse as the file's record schema at all: malformed
         /// JSON, a missing field, or an unknown one (`deny_unknown_fields`).
         InvalidJson = "invalid_json",
-        /// The line parses but fails a semantic rule: an empty or unknown role, no
-        /// assistant turn, an implausible turn order.
+        /// The line parses but fails a semantic rule, such as a missing
+        /// message, an unknown role or an implausible turn order.
         InvalidValue = "invalid_value",
     }
 }
@@ -54,8 +55,8 @@ impl RecordError {
 }
 
 /// How many [`RecordError`]s [`validate_chat_jsonl`] keeps. Past this the count
-/// still grows but nothing more is allocated: a wholly malformed upload has one
-/// error per line, and a million of them is a memory cost, not a diagnosis.
+/// still grows without retaining more diagnostics: a wholly malformed upload
+/// can have one error per line.
 /// Well above the twenty a caller displays, so the
 /// window a client sees is never the one this cap decided.
 pub const MAX_COLLECTED_RECORD_ERRORS: usize = 200;
@@ -151,14 +152,12 @@ pub(crate) fn implausible_alternation(example: &ChatExample) -> Option<String> {
     None
 }
 
-/// Validates every record of a chat-JSONL file, collecting every problem
-/// instead of stopping at the first: a file with ten
-/// mistakes is worth ten lines, not ten round trips through ingestion.
+/// Validates every record of a chat-JSONL file. It counts invalid lines and
+/// retains a diagnostic for each of the first [`MAX_COLLECTED_RECORD_ERRORS`].
 ///
-/// Structural problems (invalid JSON, an unknown field) and semantic ones (a
-/// bad role, empty content, no assistant turn, implausible turn order) are
-/// both reported this way, each pinned to its line. An empty file is still a
-/// hard error - there is no line to report a problem *on*.
+/// This checks the record schema, roles, content and turn order. A prompt may
+/// contain a single user turn. [`crate::prepare()`] checks for supervised
+/// targets when it packs SFT rows. An empty file returns an error.
 pub fn validate_chat_jsonl(path: &Path) -> Result<Validation> {
     validate_lines(path, |line_number, line| {
         match parse_line(line_number, line) {
@@ -174,17 +173,22 @@ pub(crate) fn validate_lines(
     path: &Path,
     mut check: impl FnMut(usize, &str) -> Option<RecordError>,
 ) -> Result<Validation> {
-    let source = read_text(path)?;
+    let mut reader = BufReader::new(fs::File::open(path)?);
+    let mut line = String::new();
     let mut validation = Validation::default();
     let mut lines = 0usize;
-    for (index, line) in source.lines().enumerate() {
+    while reader.read_line(&mut line)? != 0 {
         lines += 1;
-        if let Some(problem) = check(index + 1, line) {
+        let record = line.strip_suffix('\n').map_or(line.as_str(), |record| {
+            record.strip_suffix('\r').unwrap_or(record)
+        });
+        if let Some(problem) = check(lines, record) {
             validation.total += 1;
             if validation.errors.len() < MAX_COLLECTED_RECORD_ERRORS {
                 validation.errors.push(problem);
             }
         }
+        line.clear();
     }
     if lines == 0 {
         return Err(Error::invalid(format!(

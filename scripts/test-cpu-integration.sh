@@ -39,52 +39,58 @@ if [[ $# -gt 0 ]]; then
   exec cargo test --no-default-features --features agent,cli --test "$test_binary" -- --test-threads=1 "$@"
 fi
 
+suite_tests=(
+  --test capabilities
+  --test ppo_runtime
+  --test grpo_runtime
+  --test distill_runtime
+  --test distill_topk
+  --test checkpoint_resume
+  --test cli
+  --test engine_contracts
+  --test engine_runtime
+  --test decision_engine
+  --test decision_training
+  --test infer_runtime
+  --test serve_runtime
+  --test expert_placement
+  --test rollout_scheduler
+  --test kv_projection_gradients
+  --test recurrent_families
+  --test trainable_inventory
+  --test base_training_checkpoint
+  --test base_training_dtype
+  --test base_training_export
+  --test base_training_loss_path
+  --test base_training_optimizer
+  --test base_training_policy
+  --test base_training_pruning
+  --test f16_base_training_admission
+  --test f16_base_training_master
+  --test f16_base_training_parity
+  --test f16_base_training_resume
+  --test f16_base_training_rounding
+  --test f16_base_training_stability
+  --test fixed_reference --test lora_rows
+  --test preference_runtime
+  --test muon_gefen
+  --test judge_local
+)
+mixed_tests=(
+  --test lora_resume
+  --test lora_f16
+  --test train_parity
+  --test gradient_checkpointing
+  --test fused_ce_parity
+  --test ubatch_parity
+)
+
 # Compilation profiling is optional: a normal `cargo test` already builds
 # missing artifacts, so unconditional `--no-run` passes only add Cargo startup
 # and dependency-scanning overhead to warm lane runs.
 if [[ "${RETRO_PROFILE_TESTS:-0}" == "1" ]]; then
   timed_step compile cargo test --no-default-features --features agent,cli --no-run \
-    --test capabilities \
-    --test trainable_inventory \
-    --test base_training_checkpoint \
-    --test base_training_dtype \
-    --test base_training_export \
-    --test base_training_loss_path \
-    --test base_training_optimizer \
-    --test base_training_policy \
-    --test base_training_pruning \
-    --test f16_base_training_admission \
-    --test f16_base_training_master \
-    --test f16_base_training_parity \
-    --test f16_base_training_resume \
-    --test f16_base_training_rounding \
-    --test f16_base_training_stability \
-    --test fixed_reference --test lora_rows \
-    --test preference_runtime \
-    --test muon_gefen \
-    --test judge_local \
-    --test ppo_runtime \
-    --test grpo_runtime \
-    --test distill_runtime \
-    --test distill_topk \
-    --test checkpoint_resume \
-    --test cli \
-    --test engine_contracts \
-    --test engine_runtime \
-    --test decision_engine \
-    --test decision_training \
-    --test infer_runtime \
-    --test serve_runtime \
-    --test expert_placement \
-    --test rollout_scheduler \
-    --test kv_projection_gradients \
-    --test recurrent_families \
-    --test lora_resume \
-    --test lora_f16 \
-    --test train_parity \
-    --test gradient_checkpointing \
-    --test fused_ce_parity \
-    --test ubatch_parity
+    "${suite_tests[@]}" "${mixed_tests[@]}"
   timed_step compile:server cargo test -p retrograd-server --test e2e_cpu --no-run
 fi
 
@@ -93,41 +99,7 @@ fi
 # checkpoint and CLI smoke tests. Cargo may start them concurrently;
 # `serialize_models` supplies the cross-process runtime lock.
 timed_step run:capabilities-suite cargo test --no-default-features --features agent,cli \
-  --test capabilities \
-  --test ppo_runtime \
-  --test grpo_runtime \
-  --test distill_runtime \
-  --test distill_topk \
-  --test checkpoint_resume \
-  --test cli \
-  --test engine_contracts \
-  --test engine_runtime \
-  --test decision_engine \
-  --test decision_training \
-  --test infer_runtime \
-  --test serve_runtime \
-  --test expert_placement \
-  --test rollout_scheduler \
-  --test kv_projection_gradients \
-  --test recurrent_families \
-  --test trainable_inventory \
-  --test base_training_checkpoint \
-  --test base_training_dtype \
-  --test base_training_export \
-  --test base_training_loss_path \
-  --test base_training_optimizer \
-  --test base_training_policy \
-  --test base_training_pruning \
-  --test f16_base_training_admission \
-  --test f16_base_training_master \
-  --test f16_base_training_parity \
-  --test f16_base_training_resume \
-  --test f16_base_training_rounding \
-  --test f16_base_training_stability \
-  --test fixed_reference --test lora_rows \
-  --test preference_runtime \
-  --test muon_gefen \
-  --test judge_local \
+  "${suite_tests[@]}" \
   -- --test-threads=1
 
 # CPU-only slices of mixed CPU/GPU binaries, merged into a single cargo start.
@@ -141,12 +113,7 @@ timed_step run:capabilities-suite cargo test --no-default-features --features ag
 # sibling tests, so their test names are listed as filters too rather than
 # left unfiltered, since any filter argument restricts every selected binary.
 timed_step run:cpu-slices cargo test --no-default-features --features agent,cli \
-  --test lora_resume \
-  --test lora_f16 \
-  --test train_parity \
-  --test gradient_checkpointing \
-  --test fused_ce_parity \
-  --test ubatch_parity \
+  "${mixed_tests[@]}" \
   -- --test-threads=1 \
   cpu_resume_trains_a_loaded_adapter \
   cpu_f16_lora_trains_and_round_trips_for_edge_ranks \

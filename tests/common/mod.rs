@@ -34,6 +34,9 @@ pub mod cuda_probe;
 /// deterministic-input/Metal-vs-CPU comparators.
 pub mod metal_probe;
 
+#[cfg(any(retro_cuda, retro_metal, retro_vulkan))]
+mod probe_inputs;
+
 use std::{
     fs::{self, OpenOptions},
     io::Write,

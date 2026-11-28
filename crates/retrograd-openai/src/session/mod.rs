@@ -42,10 +42,10 @@ mod collect;
 mod core;
 mod envelope;
 mod handle;
-mod types;
-mod worker;
 #[cfg(test)]
 mod tests;
+mod types;
+mod worker;
 
 pub use handle::Session;
 pub use types::{

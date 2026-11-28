@@ -11,7 +11,7 @@ mod common;
 use common::f16_base_training::*;
 
 use retrograd::{
-    BASE_DTYPE_TABLE, MIN_BASE_STEP_ULPS, Device, OptimizerKind, TensorDtype, TrainConfig, Trainer,
+    BASE_DTYPE_TABLE, Device, MIN_BASE_STEP_ULPS, OptimizerKind, TensorDtype, TrainConfig, Trainer,
     base_dtype_admits, base_dtype_capability, tensor_inventory,
 };
 
@@ -388,4 +388,3 @@ fn refused_by_muon(storage: &Storage, device: Device) {
     let registry = backend_registry(&mut trainer);
     assert!(message.contains(&registry), "{message}");
 }
-

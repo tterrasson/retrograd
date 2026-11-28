@@ -8,19 +8,6 @@ use common::cuda_probe::*;
 use retrograd::{ProbeInputs, ProbeOp, probe_op};
 
 #[cfg(retro_cuda)]
-fn softmax_rows(values: &[f32], width: usize) -> Vec<f32> {
-    values
-        .chunks(width)
-        .flat_map(|row| {
-            let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let exps: Vec<_> = row.iter().map(|value| (value - max).exp()).collect();
-            let sum: f32 = exps.iter().sum();
-            exps.into_iter().map(move |value| value / sum)
-        })
-        .collect()
-}
-
-#[cfg(retro_cuda)]
 fn compare_binary_op(
     op: ProbeOp,
     shape: [i64; 4],
@@ -169,4 +156,3 @@ fn get_rows_back_cuda_matches_cpu_in_isolation() {
     .expect("CUDA get_rows_back probe");
     assert_close(ProbeOp::GetRowsBack, &cpu, &cuda, 1.0e-6);
 }
-

@@ -14,41 +14,13 @@ use retrograd::{ProbeInputs, ProbeOp, probe_op};
 // code - gating it is what keeps a CPU-only build warning-free
 // without a blanket `allow(dead_code)` that would also hide a real one.
 
-/// Deterministic pseudo-random f32s in [-range, range] (no rand dependency).
 #[cfg(retro_metal)]
-pub fn pseudo_random(n: usize, seed: u64, range: f32) -> Vec<f32> {
-    let mut state = seed | 1;
-    (0..n)
-        .map(|_| {
-            // xorshift64*
-            state ^= state >> 12;
-            state ^= state << 25;
-            state ^= state >> 27;
-            let bits = state.wrapping_mul(0x2545F4914F6CDD1D) >> 40; // 24 bits
-            let unit = (bits as f32) / ((1u32 << 24) as f32); // [0,1)
-            (unit * 2.0 - 1.0) * range
-        })
-        .collect()
-}
-
-/// Normalises each `width`-wide row of `v` to sum to 1 (a valid softmax output /
-/// label distribution). Inputs are shifted to positive via exp first.
-#[cfg(retro_metal)]
-pub fn softmax_rows(v: &[f32], width: usize) -> Vec<f32> {
-    assert_eq!(v.len() % width, 0);
-    let mut out = Vec::with_capacity(v.len());
-    for row in v.chunks(width) {
-        let max = row.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        let exps: Vec<f32> = row.iter().map(|x| (x - max).exp()).collect();
-        let sum: f32 = exps.iter().sum();
-        out.extend(exps.iter().map(|e| e / sum));
-    }
-    out
-}
+pub use super::probe_inputs::{pseudo_random, softmax_rows};
 
 /// Asserts elementwise closeness of two probe outputs and logs the max diff.
 #[cfg(retro_metal)]
 pub fn assert_close(op: ProbeOp, case: usize, cpu: &[f32], gpu: &[f32], tol: f32) {
+    assert_eq!(cpu.len(), gpu.len(), "{op:?} case {case} output length");
     let mut max_abs = 0.0_f32;
     for (i, (c, g)) in cpu.iter().zip(gpu.iter()).enumerate() {
         let d = (c - g).abs();

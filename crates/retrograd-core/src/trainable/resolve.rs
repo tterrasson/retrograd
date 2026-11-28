@@ -1,7 +1,7 @@
 //! The resolution pass: turns an inventory and a policy into a resolved set,
 //! refusing loudly what it cannot train.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use crate::capability::{ArchitectureCapability, architecture_capability, tensor_family};
 use crate::error::{Error, Result};
@@ -52,10 +52,11 @@ pub fn resolve_base(
 fn resolve_full(inventory: &TensorInventory, set: &mut TrainableSet) -> Result<()> {
     let capability = architecture_capability(&inventory.architecture)
         .ok_or_else(|| untabled_architecture_error(&inventory.architecture))?;
+    let frozen_reason = frozen_reason(inventory);
     let mut unsupported: Vec<(&str, &TensorDtype)> = Vec::new();
     let mut candidates: Vec<&TensorDesc> = Vec::new();
     for tensor in &inventory.tensors {
-        match frozen_reason(inventory, tensor) {
+        match frozen_reason(tensor) {
             Some(reason) => set.exclusions.push(TrainableExclusion {
                 name: tensor.name.clone(),
                 reason,
@@ -167,6 +168,7 @@ fn resolve_selected(
     }
 
     let mut selected: Vec<&TensorDesc> = Vec::new();
+    let frozen_reason = frozen_reason(inventory);
     for tensor in &inventory.tensors {
         let mut wanted = false;
         let in_block_range = in_range(tensor);
@@ -215,7 +217,7 @@ fn resolve_selected(
         if !wanted {
             continue;
         }
-        match frozen_reason(inventory, tensor) {
+        match frozen_reason(tensor) {
             Some(reason) => {
                 return Err(Error::config(format!(
                     "trainable selection names '{}', which cannot be trained: {reason}",
@@ -286,27 +288,28 @@ fn check_family_is_trainable(capability: &ArchitectureCapability, name: &str) ->
     )))
 }
 
-/// Why this tensor can never be trained, or `None` if it can.
-fn frozen_reason(inventory: &TensorInventory, tensor: &TensorDesc) -> Option<ExclusionReason> {
+/// Builds the exclusion check for one inventory, looking up frozen storage
+/// identities once before scanning the trainable candidates.
+fn frozen_reason(inventory: &TensorInventory) -> impl Fn(&TensorDesc) -> Option<ExclusionReason> {
+    let storage = ALWAYS_FROZEN.map(|name| inventory.get(name).map(|tensor| tensor.storage_id));
+    let tied_embeddings = inventory.tied_embeddings;
     // Freezing is a property of storage, not only of its canonical name.
     // Unknown identities (zero) must never make unrelated tensors aliases.
-    let aliases = |name: &str| {
-        tensor.name == name
-            || (tensor.storage_id != 0
-                && inventory
-                    .get(name)
-                    .is_some_and(|frozen| frozen.storage_id == tensor.storage_id))
-    };
-    if tensor.name == OUTPUT_HEAD && (inventory.tied_embeddings || aliases(ALWAYS_FROZEN[0])) {
-        return Some(ExclusionReason::TiedOutputHead);
+    move |tensor| {
+        let aliases = |index: usize| {
+            tensor.name == ALWAYS_FROZEN[index]
+                || (tensor.storage_id != 0 && storage[index] == Some(tensor.storage_id))
+        };
+        if tensor.name == OUTPUT_HEAD && (tied_embeddings || aliases(0)) {
+            Some(ExclusionReason::TiedOutputHead)
+        } else if aliases(0) {
+            Some(ExclusionReason::InputEmbedding)
+        } else if aliases(1) || tensor.is_rotary_constant() {
+            Some(ExclusionReason::RotaryConstant)
+        } else {
+            None
+        }
     }
-    if aliases(ALWAYS_FROZEN[0]) {
-        return Some(ExclusionReason::InputEmbedding);
-    }
-    if aliases(ALWAYS_FROZEN[1]) || tensor.is_rotary_constant() {
-        return Some(ExclusionReason::RotaryConstant);
-    }
-    None
 }
 
 /// A tied head has no storage of its own; asking for it is asking to train the
@@ -335,21 +338,27 @@ fn head_is_selectable(inventory: &TensorInventory) -> Result<()> {
 /// second update would read the weights the first had already moved.
 fn push_deduplicated(mut candidates: Vec<&TensorDesc>, set: &mut TrainableSet) {
     candidates.sort_by_key(|tensor| canonical_key(tensor));
-    let mut seen: BTreeMap<u64, String> = BTreeMap::new();
+    let mut seen = BTreeMap::new();
     for tensor in candidates {
         // Zero is what a descriptor carries when the producer records no
         // storage identity at all; treating every such tensor as sharing one
         // allocation would collapse the whole set into its first entry.
-        if tensor.storage_id != 0
-            && let Some(owner) = seen.get(&tensor.storage_id)
-        {
-            set.exclusions.push(TrainableExclusion {
-                name: tensor.name.clone(),
-                reason: ExclusionReason::DuplicateStorage { of: owner.clone() },
-            });
-            continue;
+        if tensor.storage_id != 0 {
+            match seen.entry(tensor.storage_id) {
+                Entry::Occupied(owner) => {
+                    set.exclusions.push(TrainableExclusion {
+                        name: tensor.name.clone(),
+                        reason: ExclusionReason::DuplicateStorage {
+                            of: String::from(*owner.get()),
+                        },
+                    });
+                    continue;
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(tensor.name.as_str());
+                }
+            }
         }
-        seen.insert(tensor.storage_id, tensor.name.clone());
         set.entries.push(TrainableEntry {
             name: tensor.name.clone(),
             role: TensorRole::Base,
@@ -365,10 +374,10 @@ fn push_deduplicated(mut candidates: Vec<&TensorDesc>, set: &mut TrainableSet) {
 /// Layer-major, then name. Sorting on the raw name alone would order `blk.10`
 /// before `blk.2`, which makes a golden test read as if the set had changed
 /// whenever a model gained a layer.
-fn canonical_key(tensor: &TensorDesc) -> (u32, u32, String) {
+fn canonical_key(tensor: &TensorDesc) -> (u32, u32, &str) {
     match tensor.layer() {
-        Some(layer) => (0, layer, tensor.name.clone()),
-        None => (1, 0, tensor.name.clone()),
+        Some(layer) => (0, layer, &tensor.name),
+        None => (1, 0, &tensor.name),
     }
 }
 

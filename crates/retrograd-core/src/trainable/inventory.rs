@@ -114,7 +114,9 @@ impl TensorDesc {
     /// Whole-name match for the model-wide table, suffix for a per-block one.
     /// The rotary backward aborts if its frequency source needs a gradient.
     pub fn is_rotary_constant(&self) -> bool {
-        self.name == ROPE_FREQS_SUFFIX || self.name.ends_with(&format!(".{ROPE_FREQS_SUFFIX}"))
+        self.name
+            .strip_suffix(ROPE_FREQS_SUFFIX)
+            .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
     }
 
     /// Whether the stem names a normalization. Keys on the suffix rather than on

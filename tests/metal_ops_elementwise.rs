@@ -252,4 +252,3 @@ fn repeat_back_metal_matches_cpu() {
         assert_close(ProbeOp::RepeatBack, case, &cpu, &gpu, 1.0e-6);
     }
 }
-

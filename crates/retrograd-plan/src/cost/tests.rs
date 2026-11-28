@@ -5,8 +5,8 @@
 use super::*;
 use crate::testing::{sft_workload, tiny_model};
 use retrograd_core::{
-    CheckpointDtype, EngineKvDtype, GenerationKvDtype, KvDtype, LoraConfig, MemoryReport, TargetSet,
-    TrainConfig, TrainableSet,
+    CheckpointDtype, EngineKvDtype, GenerationKvDtype, KvDtype, LoraConfig, MemoryReport,
+    TargetSet, TrainConfig, TrainableSet,
 };
 
 #[test]

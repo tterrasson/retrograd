@@ -95,4 +95,3 @@ fn cross_entropy_loss_back_vulkan_matches_cpu_in_isolation() {
     .expect("Vulkan cross_entropy_loss_back probe");
     assert_close(ProbeOp::CrossEntropyLossBack, &cpu, &vulkan, 1.0e-5);
 }
-

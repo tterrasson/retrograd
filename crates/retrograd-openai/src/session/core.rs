@@ -71,7 +71,7 @@ impl Core {
         if !self.adapters.contains(&name) {
             self.scheduler.load_adapter(&name, path)?;
             self.adapters.insert(name.clone());
-            if !self.scheduler.stats().row_adapters.contains(&name) {
+            if !self.scheduler.has_row_adapter(&name) {
                 self.named_adapters.insert(name.clone());
             }
         }

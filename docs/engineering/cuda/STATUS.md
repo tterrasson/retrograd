@@ -131,6 +131,10 @@ RETRO_CUDA_ARCHITECTURES=89-real RETRO_CUDA_GRAPHS=1 cargo test --features cuda 
   --test cuda_backend_attention --test cuda_backend_optimizers \
   --test cuda_backend_ssm --test cuda_backend_training -- --test-threads=1
 
+# Fused cross-entropy parity
+RETRO_CUDA_ARCHITECTURES=89-real cargo test --features cuda \
+  --test fused_ce -- --test-threads=1
+
 # CPU non-regression
 cargo test --no-default-features --features agent
 
@@ -147,6 +151,11 @@ RETRO_TINY_BF16_CONTROL_FIXTURE=tests/fixtures/retrograd-tiny-qwen2-bf16ctl-f32.
     --test f16_base_training_rounding \
     --test f16_base_training_stability \
     -- --test-threads=1 --nocapture
+
+# Model and trainable bundle exports from a device-resident run
+RETRO_CUDA_ARCHITECTURES=89-real RETRO_REQUIRE_GPU_RESIDENT=1 \
+RETRO_TINY_FIXTURE=tests/fixtures/retrograd-tiny-qwen2-f32.gguf \
+  cargo test --features cuda --test base_training_export device_resident -- --test-threads=1
 
 # The device-memory guard (discrete GPU only): on unified memory a "device"
 # allocation is a host allocation.

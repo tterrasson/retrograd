@@ -261,5 +261,3 @@ fn flash_attn_back_cuda_covers_kv_tile_boundaries() {
     compare_flash_attn_back_window(64, 64, 1, 32, 4, 2, 1, false, Some((4, 12)), 1.0e-3);
     compare_flash_attn_back_window(64, 64, 9, 40, 4, 2, 2, false, Some((5, 7)), 1.0e-3);
 }
-
-

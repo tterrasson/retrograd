@@ -93,10 +93,10 @@ git -C crates/retrograd-ffi/runtime/vendor/llama.cpp diff upstream/master...HEAD
 
 Then:
 
-1. `cargo test` + the relevant CPU/Metal smoke checks; explicitly audit the
-   deltas under `ggml/src/ggml-cuda`, then run on the NVIDIA runner:
-   `cargo test --features cuda --test cuda_backend_attention --test cuda_backend_loss --test cuda_backend_matmul --test cuda_backend_ops --test cuda_backend_optimizers --test cuda_backend_ssm --test cuda_backend_training -- --test-threads=1`
-   and `cargo test --test fused_ce -- --test-threads=1`;
+1. Run the fast Rust, ABI and CPU integration lanes and the relevant Metal
+   smoke checks. Audit the deltas under `ggml/src/ggml-cuda`, then run the CUDA
+   backend and fused cross-entropy tests on the NVIDIA runner.
+   [Test lanes](./tests/lanes) · [CUDA test commands](./cuda/STATUS#running-the-tests)
 2. update `upstream_commit` in `crates/retrograd-ffi/runtime/llama.cpp.lock`
    (`git -C crates/retrograd-ffi/runtime/vendor/llama.cpp rev-parse upstream/master`) and remove
    from `[upstream_status]` the patches absorbed by upstream;

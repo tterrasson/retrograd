@@ -237,4 +237,3 @@ fn step_parity(storage: &Storage, optimizer: OptimizerKind, device: Device, mast
         storage.dtype
     );
 }
-

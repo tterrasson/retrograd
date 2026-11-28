@@ -256,4 +256,3 @@ fn run_stability(
         elements,
     }
 }
-

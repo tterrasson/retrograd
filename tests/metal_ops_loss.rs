@@ -155,4 +155,3 @@ fn fused_sparse_ce_bf16_metal_matches_cpu() {
         }
     }
 }
-
