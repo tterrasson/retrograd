@@ -26,6 +26,10 @@ pub mod f16_base_training;
 /// deterministic-input/Metal-vs-CPU comparators.
 pub mod metal_probe;
 
+/// Harness shared by the `vulkan_backend_*` integration binaries: device
+/// availability probes and the deterministic-input/op-parity comparators.
+pub mod vulkan_probe;
+
 use std::{
     fs::{self, OpenOptions},
     io::Write,

@@ -531,7 +531,7 @@ invocations below directly on such a machine.
 | `base_training_export` | its two `device_resident` cases: a base run's model export and trainable bundle, read off the device, plus the `real_hybrid` model export when `RETRO_QWEN3NEXT_TEST_MODEL` names a file |
 | `muon_gefen` | its two GPU cases: the device's Gefen kernels against the F64 oracle, and the agreement between `cap_opt_step_device` and the preflight |
 | `gefen_ops` | the two Gefen ops driven directly: the op-level edge cases, and CPU against device on identical inputs (no model) |
-| `vulkan_backend` | Vulkan registration, isolated ops, model offload, LoRA placement, a minimal training step |
+| `vulkan_backend_*` | Vulkan registration, isolated ops by family, model offload, LoRA placement, a minimal training step |
 | `cuda_backend` | CUDA registration, CPU against CUDA op parity, model offload, LoRA placement, the training preflight |
 | `f16_base_training_*` | the base-dtype lane's four questions, per storage precision, per optimizer and per update path, on the device as well as on the CPU - the row it reads has all four columns |
 
@@ -602,8 +602,10 @@ fused cross-entropy and export/resume included, is in
 [CUDA status](../cuda/STATUS).
 
 ```sh
-RETRO_REQUIRE_GPU_RESIDENT=1 \
-  cargo test --features vulkan --test vulkan_backend -- --test-threads=1
+RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features vulkan \
+  --test vulkan_backend_ops --test vulkan_backend_attention \
+  --test vulkan_backend_matmul --test vulkan_backend_loss \
+  --test vulkan_backend_ssm --test vulkan_backend_training -- --test-threads=1
 RETRO_REQUIRE_GPU_RESIDENT=1 \
   cargo test --features cuda --test cuda_backend -- --test-threads=1
 ```
@@ -638,7 +640,7 @@ the chunked default, its local adverse-gate fallback and the retained sequential
 pipeline against the CPU oracle:
 
 ```sh
-RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features vulkan --test vulkan_backend \
+RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features vulkan --test vulkan_backend_ssm \
   gated_delta_net_back_vulkan -- --test-threads=1
 ```
 
@@ -649,7 +651,7 @@ fallback and a repetition, by tolerance (Q/dO are rounded to F16 before MMA):
 ```sh
 RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features cuda --test cuda_backend \
   flash_attn_back_cuda_ -- --test-threads=1
-RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features vulkan --test vulkan_backend \
+RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features vulkan --test vulkan_backend_attention \
   flash_attn_back_vulkan_ -- --test-threads=1
 ```
 
