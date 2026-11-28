@@ -17,7 +17,7 @@
 //! The backend column names the ggml registry ("CPU", "MTL", "CUDA",
 //! "Vulkan", as `ggml_backend_reg_name` spells them), not a device name. The
 //! table declares; the runtime asks the live device whether it can run the
-//! step, and `tests/f16_base_training.rs` checks the two agree.
+//! step, and `tests/f16_base_training_admission.rs` checks the two agree.
 
 use crate::optimizer::OptimizerKind;
 use crate::trainable::TensorDtype;
@@ -52,7 +52,7 @@ pub struct BaseDtypeCapability {
     /// A master row keeps the same one grid point, not the cast's half: the
     /// gap left with the F32 run is the forward's difference, which a master
     /// copy does not touch. What it removes is the in-place rounding, and the
-    /// assertion for that is an equality: `tests/f16_base_training.rs`
+    /// assertion for that is an equality: `tests/f16_base_training_master.rs`
     /// compares the store against the run's own master copy.
     pub update_tolerance: f32,
     /// Fraction of elements allowed to exceed [`Self::update_tolerance`].

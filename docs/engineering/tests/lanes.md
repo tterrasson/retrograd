@@ -278,7 +278,7 @@ capabilities, PPO/GRPO, checkpoint/resume, `engine_contracts`,
 independent F64 oracles, on the generated fixture), `fixed_reference` (which
 includes the quantized-anchor measurement: a Q8_0 anchor against its own F32
 twin, on identical tokens, which is what the Q8_0 generated fixture exists
-for), `f16_base_training` (below), the CPU-only
+for), the `f16_base_training_*` binaries (below), the CPU-only
 LoRA/generation/parity tests, and
 `retrograd-server`'s `tests/e2e_cpu.rs`. The root test binaries are built with
 `--no-default-features --features agent,cli` - `cli` because `tests/cli.rs` and
@@ -318,9 +318,11 @@ non-F32 fixture is also the mixed case where one run marks both precisions.
 Editing the generator means regenerating the family and updating `sha256` and
 `size_bytes` in each manifest, in the same commit.
 
-`f16_base_training` is the base-dtype lane: admission, one-step parity
+The `f16_base_training_*` binaries are the base-dtype lane, one per question:
+`f16_base_training_admission`, `_master`, `_rounding`, `_parity`,
+`_stability` and `_resume` - admission, one-step parity
 against the F32 twin, 2000 steps of stability and a bit-for-bit resume, plus
-the update step's rounding driven through the probe with no model. It runs
+the update step's rounding driven through the probe with no model. They run
 every (storage, optimizer, device, master copy) case this build can reach and
 skips a case with no row in `BASE_DTYPE_TABLE`, so a CPU build runs the CPU
 column and a `--features cuda` build adds the GPU column where a row exists.
@@ -531,7 +533,7 @@ invocations below directly on such a machine.
 | `gefen_ops` | the two Gefen ops driven directly: the op-level edge cases, and CPU against device on identical inputs (no model) |
 | `vulkan_backend` | Vulkan registration, isolated ops, model offload, LoRA placement, a minimal training step |
 | `cuda_backend` | CUDA registration, CPU against CUDA op parity, model offload, LoRA placement, the training preflight |
-| `f16_base_training` | the base-dtype lane's four questions, per storage precision, per optimizer and per update path, on the device as well as on the CPU - the row it reads has all four columns |
+| `f16_base_training_*` | the base-dtype lane's four questions, per storage precision, per optimizer and per update path, on the device as well as on the CPU - the row it reads has all four columns |
 
 Each backend lane also carries `{f16,bf16}_adamw_<backend>_kernel_matches_cpu`,
 `half_precision_sgd_<backend>_kernel_matches_cpu` and their chained-step
@@ -604,10 +606,10 @@ RETRO_REQUIRE_GPU_RESIDENT=1 \
   cargo test --features cuda --test cuda_backend -- --test-threads=1
 ```
 
-`f16_base_training` runs on whichever GPU the build registered, beside its CPU
-column, and is what a `BASE_DTYPE_TABLE` row for that backend is written from.
-It takes the generated fixtures rather than a device-specific model, one pair
-per storage precision, and asks its questions of each optimizer that writes
+The `f16_base_training_*` binaries run on whichever GPU the build registered, beside their CPU
+column, and are what a `BASE_DTYPE_TABLE` row for that backend is written from.
+They take the generated fixtures rather than a device-specific model, one pair
+per storage precision, and ask their questions of each optimizer that writes
 one:
 
 ```sh
@@ -615,7 +617,14 @@ export RETRO_TINY_FIXTURE=tests/fixtures/retrograd-tiny-qwen2-f32.gguf
 export RETRO_TINY_F16_FIXTURE=tests/fixtures/retrograd-tiny-qwen2-f16.gguf
 export RETRO_TINY_BF16_FIXTURE=tests/fixtures/retrograd-tiny-qwen2-bf16.gguf
 export RETRO_TINY_BF16_CONTROL_FIXTURE=tests/fixtures/retrograd-tiny-qwen2-bf16ctl-f32.gguf
-cargo test --features cuda --test f16_base_training -- --test-threads=1 --nocapture
+cargo test --features cuda \
+  --test f16_base_training_admission \
+  --test f16_base_training_master \
+  --test f16_base_training_parity \
+  --test f16_base_training_resume \
+  --test f16_base_training_rounding \
+  --test f16_base_training_stability \
+  -- --test-threads=1 --nocapture
 ```
 
 `--nocapture` on purpose: the parity and stability cases print what they

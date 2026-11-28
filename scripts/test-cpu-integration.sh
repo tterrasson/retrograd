@@ -53,7 +53,12 @@ if [[ "${RETRO_PROFILE_TESTS:-0}" == "1" ]]; then
     --test base_training_optimizer \
     --test base_training_policy \
     --test base_training_pruning \
-    --test f16_base_training \
+    --test f16_base_training_admission \
+    --test f16_base_training_master \
+    --test f16_base_training_parity \
+    --test f16_base_training_resume \
+    --test f16_base_training_rounding \
+    --test f16_base_training_stability \
     --test fixed_reference --test lora_rows \
     --test preference_runtime \
     --test muon_gefen \
@@ -113,7 +118,12 @@ timed_step run:capabilities-suite cargo test --no-default-features --features ag
   --test base_training_optimizer \
   --test base_training_policy \
   --test base_training_pruning \
-  --test f16_base_training \
+  --test f16_base_training_admission \
+  --test f16_base_training_master \
+  --test f16_base_training_parity \
+  --test f16_base_training_resume \
+  --test f16_base_training_rounding \
+  --test f16_base_training_stability \
   --test fixed_reference --test lora_rows \
   --test preference_runtime \
   --test muon_gefen \

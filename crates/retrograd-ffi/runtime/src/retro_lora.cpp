@@ -575,7 +575,7 @@ bool optimizer_supports_marked_dtypes(const trainer_state & state) {
 // One admitted (dtype, optimizer, backend, master) combination for a *base*
 // weight. Mirrors BASE_DTYPE_TABLE in retrograd-core; only a measured backend
 // is admitted, and the device probe is asked as well.
-// tests/f16_base_training.rs checks the two answers agree.
+// tests/f16_base_training_admission.rs checks the two answers agree.
 //
 // `master` is part of the key: with a copy the step runs in F32 and casts
 // once, without one it rounds the sum back into the store.

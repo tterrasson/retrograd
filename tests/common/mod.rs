@@ -17,6 +17,11 @@ pub mod gefen;
 /// Builders and probes shared by the `base_training_*` integration binaries.
 pub mod base_training;
 
+/// Harness shared by the `f16_base_training_*` integration binaries: the
+/// storage/fixture matrix, the per-case drivers, the config and checkpoint
+/// scaffolding, and the parameter/ulp readers.
+pub mod f16_base_training;
+
 use std::{
     fs::{self, OpenOptions},
     io::Write,

@@ -133,7 +133,14 @@ RETRO_TINY_FIXTURE=tests/fixtures/retrograd-tiny-qwen2-f32.gguf \
 RETRO_TINY_F16_FIXTURE=tests/fixtures/retrograd-tiny-qwen2-f16.gguf \
 RETRO_TINY_BF16_FIXTURE=tests/fixtures/retrograd-tiny-qwen2-bf16.gguf \
 RETRO_TINY_BF16_CONTROL_FIXTURE=tests/fixtures/retrograd-tiny-qwen2-bf16ctl-f32.gguf \
-  cargo test --features cuda --test f16_base_training -- --test-threads=1 --nocapture
+  cargo test --features cuda \
+    --test f16_base_training_admission \
+    --test f16_base_training_master \
+    --test f16_base_training_parity \
+    --test f16_base_training_resume \
+    --test f16_base_training_rounding \
+    --test f16_base_training_stability \
+    -- --test-threads=1 --nocapture
 
 # The device-memory guard (discrete GPU only): on unified memory a "device"
 # allocation is a host allocation.

@@ -419,7 +419,7 @@ fn restoring_the_optimizer_state_tracks_the_uninterrupted_run_more_closely() {
 /// The bit-for-bit form of the same statement, on base weights and the
 /// generated fixture, is
 /// `an_interrupted_run_lands_bit_for_bit_where_an_uninterrupted_one_does` in
-/// `tests/f16_base_training.rs`.
+/// `tests/f16_base_training_resume.rs`.
 #[test]
 fn exact_numerical_continuity_after_a_resume() {
     let Some(model) = common::model_path_if_available() else {
