@@ -1893,7 +1893,7 @@ fn checkpoint_restores(storage: &Storage, optimizer: OptimizerKind, device: Devi
 /// steps in one process.
 ///
 /// The case the resume test above deliberately stops short of, and the one the
-/// `partial` case in `tests/base_training.rs` cannot see because it compares
+/// `partial` case in `tests/base_training_checkpoint.rs` cannot see because it compares
 /// scores after zero further steps. What it caught: the gradient accumulators
 /// are live state no checkpoint holds, and `ggml_opt_alloc` was failing to
 /// clear them between accumulation windows, so an uninterrupted run fed every

@@ -5,12 +5,17 @@
 //! generated, depending on its manifest). Override a fixture's location with
 //! the variable its manifest names (`RETRO_CPU_FIXTURE`, `RETRO_TINY_FIXTURE`).
 //!
-//! Not every test binary uses every helper, so silence dead-code warnings.
-#![allow(dead_code)]
+//! Not every test binary uses every helper, so silence dead-code warnings -
+//! and the unused-import/unused-macro warnings of the re-exports a binary
+//! never invokes.
+#![allow(dead_code, unused_imports, unused_macros)]
 
 /// The fixed-block Gefen algorithm in slow F64, shared by the model-driven and
 /// op-driven Gefen tests.
 pub mod gefen;
+
+/// Builders and probes shared by the `base_training_*` integration binaries.
+pub mod base_training;
 
 use std::{
     fs::{self, OpenOptions},

@@ -206,7 +206,7 @@ pub const CAPABILITY_TABLE: &[ArchitectureCapability] = &[
         global_families: &DENSE_GLOBAL,
         // No fixture of this architecture is generated here: the row is
         // resolved against a real file by the opt-in lanes in
-        // `tests/trainable_inventory.rs` and `tests/base_training.rs`, the
+        // `tests/trainable_inventory.rs` and `tests/base_training_export.rs`, the
         // second of which writes the export and reads it back.
         exports_model: true,
     },

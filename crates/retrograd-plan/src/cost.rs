@@ -609,7 +609,7 @@ pub fn estimate(
     // the layers the backward actually reaches. The blocks below the lowest
     // trainable one carry no backward node, so their forward tensors are freed
     // as they are consumed (see the `the_backward_prunes_the_blocks_below_...`
-    // test in `tests/base_training.rs`).
+    // test in `tests/base_training_pruning.rs`).
     let backward_layers = trainable.backward_layers(n_layer);
     let per_layer_tokens = product([n_ubatch, n_embd]);
     let activation_bytes = if training.gradient_checkpointing {

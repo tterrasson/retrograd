@@ -407,7 +407,7 @@ unless `RETRO_FALCON_H1_TEST_MODEL` and `RETRO_QWEN3NEXT_TEST_MODEL` point at a
 GGUF.
 
 `RETRO_QWEN3NEXT_TEST_MODEL` also carries the `qwen35` row's model export:
-`base_training::a_model_export_of_a_real_hybrid_is_the_run_it_came_from`
+`base_training_export::a_model_export_of_a_real_hybrid_is_the_run_it_came_from`
 trains the last blocks' fused QKV beside the norms, writes the standalone
 GGUF, reloads it and asserts the scores are the run's - on the CPU and, where
 the build reaches one, on the device. It is the only export case whose trained
@@ -526,7 +526,7 @@ invocations below directly on such a machine.
 | `model_offload` | `--device` actually offloads model tensors to the GPU |
 | `train_parity` | a full CPU against Metal epoch (train, save, reload) with matching losses |
 | `device_memory` | the optimizer path's measured device budget, for an adapter run and for a base one, and what an attached anchor adds to it |
-| `base_training` | its two `device_resident` cases: a base run's model export and trainable bundle, read off the device, plus the `real_hybrid` model export when `RETRO_QWEN3NEXT_TEST_MODEL` names a file |
+| `base_training_export` | its two `device_resident` cases: a base run's model export and trainable bundle, read off the device, plus the `real_hybrid` model export when `RETRO_QWEN3NEXT_TEST_MODEL` names a file |
 | `muon_gefen` | its two GPU cases: the device's Gefen kernels against the F64 oracle, and the agreement between `cap_opt_step_device` and the preflight |
 | `gefen_ops` | the two Gefen ops driven directly: the op-level edge cases, and CPU against device on identical inputs (no model) |
 | `vulkan_backend` | Vulkan registration, isolated ops, model offload, LoRA placement, a minimal training step |
@@ -559,7 +559,7 @@ RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features metal --release \
 than a device-specific model, so they take the lane's fixture variables and run
 beside the list above. Every GPU case in both binaries skips itself without a
 device. Two invocations rather than one: a libtest filter applies to every
-selected binary, and `base_training` needs one to keep the rest of that binary
+selected binary, and `base_training_export` needs one to keep the rest of that binary
 - which belongs to the CPU lane - out of the GPU run.
 
 ```sh
@@ -567,7 +567,7 @@ export RETRO_REQUIRE_GPU_RESIDENT=1
 export RETRO_CPU_FIXTURE=tests/fixtures/LFM2.5-230M-Q4_K_M.gguf
 export RETRO_TINY_FIXTURE=tests/fixtures/retrograd-tiny-qwen2-f32.gguf
 cargo test --features metal --test device_memory -- --test-threads=1
-cargo test --features metal --test base_training -- --test-threads=1 device_resident
+cargo test --features metal --test base_training_export -- --test-threads=1 device_resident
 cargo test --features metal --test muon_gefen -- --test-threads=1
 ```
 

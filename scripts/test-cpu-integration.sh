@@ -46,7 +46,13 @@ if [[ "${RETRO_PROFILE_TESTS:-0}" == "1" ]]; then
   timed_step compile cargo test --no-default-features --features agent,cli --no-run \
     --test capabilities \
     --test trainable_inventory \
-    --test base_training \
+    --test base_training_checkpoint \
+    --test base_training_dtype \
+    --test base_training_export \
+    --test base_training_loss_path \
+    --test base_training_optimizer \
+    --test base_training_policy \
+    --test base_training_pruning \
     --test f16_base_training \
     --test fixed_reference --test lora_rows \
     --test preference_runtime \
@@ -100,7 +106,13 @@ timed_step run:capabilities-suite cargo test --no-default-features --features ag
   --test kv_projection_gradients \
   --test recurrent_families \
   --test trainable_inventory \
-  --test base_training \
+  --test base_training_checkpoint \
+  --test base_training_dtype \
+  --test base_training_export \
+  --test base_training_loss_path \
+  --test base_training_optimizer \
+  --test base_training_policy \
+  --test base_training_pruning \
   --test f16_base_training \
   --test fixed_reference --test lora_rows \
   --test preference_runtime \
