@@ -19,7 +19,9 @@ vulkan = ["retrograd/vulkan"]
 cuda = ["retrograd/cuda"]
 
 [dependencies]
-pyo3 = { version = "0.29", features = ["abi3-py311"] }
+# `multiple-pymethods` lets the `_Trainer` methods live in one `#[pymethods]`
+# block per domain module instead of a single monolithic block.
+pyo3 = { version = "0.29", features = ["abi3-py311", "multiple-pymethods"] }
 retrograd = { path = "../..", default-features = false, features = ["agent"] }
 retrograd-agent = { workspace = true, features = ["mcp", "http-env"] }
 serde.workspace = true
