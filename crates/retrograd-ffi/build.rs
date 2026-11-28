@@ -162,7 +162,7 @@ fn main() {
         "parsers/gigachat-v3.cpp",
         "parsers/gpt-oss.cpp",
         "parsers/harmony-xml.cpp",
-        "parsers/inkling2.cpp",
+        "parsers/inkling.cpp",
         "parsers/k2-horizon.cpp",
         "parsers/kimi-k2.cpp",
         "parsers/kimi-k3.cpp",

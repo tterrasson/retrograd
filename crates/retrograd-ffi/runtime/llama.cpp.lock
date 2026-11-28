@@ -4,7 +4,7 @@
 # This file only tracks the upstream base the fork descends from and the
 # contribution status of each Retrograd patch.
 upstream_url = "https://github.com/ggml-org/llama.cpp.git"
-upstream_commit = "9fba51d2c9a1b5cb5f0c47986c031334e2d7663a"
+upstream_commit = "115deee8ecfbbacb1ab8a6137b62aac1f2f0724d"
 
 [upstream_status]
 # Contribution status of each Retrograd patch family.
