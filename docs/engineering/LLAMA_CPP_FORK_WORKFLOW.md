@@ -95,7 +95,7 @@ Then:
 
 1. `cargo test` + the relevant CPU/Metal smoke checks; explicitly audit the
    deltas under `ggml/src/ggml-cuda`, then run on the NVIDIA runner:
-   `cargo test --features cuda --test cuda_backend -- --test-threads=1`
+   `cargo test --features cuda --test cuda_backend_attention --test cuda_backend_loss --test cuda_backend_matmul --test cuda_backend_ops --test cuda_backend_optimizers --test cuda_backend_ssm --test cuda_backend_training -- --test-threads=1`
    and `cargo test --test fused_ce -- --test-threads=1`;
 2. update `upstream_commit` in `crates/retrograd-ffi/runtime/llama.cpp.lock`
    (`git -C crates/retrograd-ffi/runtime/vendor/llama.cpp rev-parse upstream/master`) and remove

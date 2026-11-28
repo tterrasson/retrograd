@@ -120,10 +120,16 @@ only the update.
 RETRO_CUDA_ARCHITECTURES=89-real cargo test --features cuda --test backend_devices
 
 # Kernel parity against the CPU
-RETRO_CUDA_ARCHITECTURES=89-real cargo test --features cuda --test cuda_backend -- --test-threads=1
+RETRO_CUDA_ARCHITECTURES=89-real cargo test --features cuda \
+  --test cuda_backend_ops --test cuda_backend_matmul --test cuda_backend_loss \
+  --test cuda_backend_attention --test cuda_backend_optimizers \
+  --test cuda_backend_ssm --test cuda_backend_training -- --test-threads=1
 
 # Same, with CUDA Graphs
-RETRO_CUDA_ARCHITECTURES=89-real RETRO_CUDA_GRAPHS=1 cargo test --features cuda --test cuda_backend -- --test-threads=1
+RETRO_CUDA_ARCHITECTURES=89-real RETRO_CUDA_GRAPHS=1 cargo test --features cuda \
+  --test cuda_backend_ops --test cuda_backend_matmul --test cuda_backend_loss \
+  --test cuda_backend_attention --test cuda_backend_optimizers \
+  --test cuda_backend_ssm --test cuda_backend_training -- --test-threads=1
 
 # CPU non-regression
 cargo test --no-default-features --features agent

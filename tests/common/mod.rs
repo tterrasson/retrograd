@@ -22,13 +22,17 @@ pub mod base_training;
 /// scaffolding, and the parameter/ulp readers.
 pub mod f16_base_training;
 
-/// Harness shared by the `metal_ops_*` integration binaries: the
-/// deterministic-input/Metal-vs-CPU comparators.
-pub mod metal_probe;
-
 /// Harness shared by the `vulkan_backend_*` integration binaries: device
 /// availability probes and the deterministic-input/op-parity comparators.
 pub mod vulkan_probe;
+
+/// Harness shared by the `cuda_backend_*` integration binaries: device
+/// availability probes and the deterministic-input/op-parity comparators.
+pub mod cuda_probe;
+
+/// Harness shared by the `metal_ops_*` integration binaries: the
+/// deterministic-input/Metal-vs-CPU comparators.
+pub mod metal_probe;
 
 use std::{
     fs::{self, OpenOptions},

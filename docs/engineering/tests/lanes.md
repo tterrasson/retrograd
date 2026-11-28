@@ -532,7 +532,7 @@ invocations below directly on such a machine.
 | `muon_gefen` | its two GPU cases: the device's Gefen kernels against the F64 oracle, and the agreement between `cap_opt_step_device` and the preflight |
 | `gefen_ops` | the two Gefen ops driven directly: the op-level edge cases, and CPU against device on identical inputs (no model) |
 | `vulkan_backend_*` | Vulkan registration, isolated ops by family, model offload, LoRA placement, a minimal training step |
-| `cuda_backend` | CUDA registration, CPU against CUDA op parity, model offload, LoRA placement, the training preflight |
+| `cuda_backend_*` | CUDA registration, CPU against CUDA op parity by family, model offload, LoRA placement, the training preflight |
 | `f16_base_training_*` | the base-dtype lane's four questions, per storage precision, per optimizer and per update path, on the device as well as on the CPU - the row it reads has all four columns |
 
 Each backend lane also carries `{f16,bf16}_adamw_<backend>_kernel_matches_cpu`,
@@ -606,8 +606,10 @@ RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features vulkan \
   --test vulkan_backend_ops --test vulkan_backend_attention \
   --test vulkan_backend_matmul --test vulkan_backend_loss \
   --test vulkan_backend_ssm --test vulkan_backend_training -- --test-threads=1
-RETRO_REQUIRE_GPU_RESIDENT=1 \
-  cargo test --features cuda --test cuda_backend -- --test-threads=1
+RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features cuda \
+  --test cuda_backend_ops --test cuda_backend_matmul --test cuda_backend_loss \
+  --test cuda_backend_attention --test cuda_backend_optimizers \
+  --test cuda_backend_ssm --test cuda_backend_training -- --test-threads=1
 ```
 
 The `f16_base_training_*` binaries run on whichever GPU the build registered, beside their CPU
@@ -649,7 +651,7 @@ The cases compare the matrix path against the CPU oracle, the forced scalar
 fallback and a repetition, by tolerance (Q/dO are rounded to F16 before MMA):
 
 ```sh
-RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features cuda --test cuda_backend \
+RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features cuda --test cuda_backend_attention \
   flash_attn_back_cuda_ -- --test-threads=1
 RETRO_REQUIRE_GPU_RESIDENT=1 cargo test --features vulkan --test vulkan_backend_attention \
   flash_attn_back_vulkan_ -- --test-threads=1
