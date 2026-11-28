@@ -36,6 +36,9 @@ pub(crate) use driver::{
     SchedulerDriver, SharedEngine, SharedTrainer, infer_error, scheduler_options,
 };
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Debug)]
 pub struct PolicyGeneration {
     pub tokens: Vec<i32>,
@@ -62,29 +65,6 @@ pub struct RenderedFraming {
     /// otherwise. The only piece that ever reaches the token stream after the
     /// prompt; the others are text the rollout checks against.
     pub tail: Vec<i32>,
-}
-
-#[cfg(test)]
-impl RenderedFraming {
-    /// A framing whose pieces are token lists standing for text: each piece's
-    /// text is its tokens spelled out, so a fake policy that never moves a
-    /// piece renders one every check accepts as is.
-    pub(crate) fn from_token_pieces(mut pieces: Vec<Vec<i32>>) -> Self {
-        let tail = pieces.pop().expect("a framing has a tail");
-        Self {
-            framing: Framing {
-                turns: pieces
-                    .iter()
-                    .map(|piece| retrograd_dataset::chat_template::TurnPieces {
-                        pre: format!("{piece:?}"),
-                        mid: None,
-                    })
-                    .collect(),
-                tail: format!("{tail:?}"),
-            },
-            tail,
-        }
-    }
 }
 
 #[async_trait]
@@ -670,27 +650,6 @@ fn engine_finish_generation(engine: &Engine, row: SampledRow) -> Result<PolicyGe
 /// and a `JoinError` cannot be copied.
 fn policy_task_failed(error: impl std::fmt::Display) -> Error {
     Error::PolicyTask(error.to_string())
-}
-
-#[cfg(test)]
-mod tool_call_parse_end_tests {
-    use super::tool_call_parse_end;
-
-    #[test]
-    fn a_turn_that_stopped_on_the_closer_excludes_only_that_last_token() {
-        assert_eq!(tool_call_parse_end(5, true), 4);
-    }
-
-    #[test]
-    fn a_turn_cut_by_the_token_budget_keeps_every_token() {
-        assert_eq!(tool_call_parse_end(5, false), 5);
-    }
-
-    #[test]
-    fn an_empty_generation_never_underflows() {
-        assert_eq!(tool_call_parse_end(0, false), 0);
-        assert_eq!(tool_call_parse_end(0, true), 0);
-    }
 }
 
 /// Detaches one request's slice of a merged wave. The whole slice leaves the
@@ -1460,30 +1419,5 @@ impl EnginePolicyActor {
             .borrow_mut()
             .take()
             .ok_or(Error::PolicyStopped)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A wave answers several groups out of one queue, so a request that fails
-    /// mid-slice must still consume the slice it owns. The next group must not
-    /// receive rows left by the failed request.
-    #[test]
-    fn a_request_consumes_its_whole_slice_of_the_wave() {
-        let mut rows = VecDeque::from(vec![vec![1], vec![2], vec![3], vec![4]]);
-        assert_eq!(take_rows(2, &mut rows).unwrap(), [vec![1], vec![2]]);
-        assert_eq!(take_rows(2, &mut rows).unwrap(), [vec![3], vec![4]]);
-        assert!(take_rows(1, &mut rows).is_err());
-    }
-
-    /// A short wave cannot leave rows behind either: whoever comes next would
-    /// read them as its own.
-    #[test]
-    fn a_wave_too_short_for_a_request_answers_nobody_with_stale_rows() {
-        let mut rows = VecDeque::from(vec![vec![1], vec![2]]);
-        assert!(take_rows(3, &mut rows).is_err());
-        assert!(rows.is_empty());
     }
 }
