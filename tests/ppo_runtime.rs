@@ -1,7 +1,7 @@
 //! Independent validation of each PPO runtime building block against a real
 //! GGUF model: rollout generation, teacher-forced logprob scoring, and the
-//! weighted differentiable training step. Skipped when no local model exists
-//! (override with `RETRO_TEST_MODEL`).
+//! weighted differentiable training step. The lane supplies the quantized CPU
+//! fixture and the tiny F32 fixture.
 
 mod common;
 
@@ -51,10 +51,11 @@ fn trainer() -> Option<Trainer> {
 #[test]
 fn generation_scoring_and_hidden_states_share_one_loaded_model() {
     let _guard = serialize_models();
-    let Some(mut trainer) = trainer() else {
-        eprintln!("skipping: no local test model");
+    let Some(model) = common::tiny_model_path_if_available() else {
+        eprintln!("skipping: no tiny F32 fixture");
         return;
     };
+    let mut trainer = Trainer::new(model, config()).expect("load trainer");
     let prompt = trainer.tokenize_text(PROMPT).expect("tokenize");
 
     let first = trainer.generate(&prompt, &sampling(42)).expect("generate");
@@ -89,12 +90,9 @@ fn generation_scoring_and_hidden_states_share_one_loaded_model() {
     let rescored = trainer.score_tokens(&sequence).expect("score again");
     assert_eq!(scored, rescored, "scoring must be deterministic");
 
-    // Incremental (kv-cached, single-token) rollout decoding and batched
-    // re-scoring hit different quantized kernels, so their logprobs drift by
-    // up to ~0.1 on this Q8_0 model. PPO recomputes its old logprobs through
-    // the batched path precisely so this drift never enters a ratio; here it
-    // only bounds gross disagreement (wrong position/token alignment would be
-    // off by whole units).
+    // F32 weights let this check focus on position and token alignment
+    // across the incremental and batched paths. Allow for rounding in the
+    // decode paths.
     let completion_scores = &scored[prompt.len() - 1..];
     assert_eq!(completion_scores.len(), generation.logprobs.len());
     for (i, (&rescored, &sampled)) in completion_scores
@@ -103,7 +101,7 @@ fn generation_scoring_and_hidden_states_share_one_loaded_model() {
         .enumerate()
     {
         assert!(
-            (rescored - sampled).abs() < 0.25,
+            (rescored - sampled).abs() < 1e-2,
             "token {i}: rescored {rescored} too far from rollout {sampled}"
         );
     }
