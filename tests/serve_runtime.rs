@@ -2,7 +2,7 @@
 //! completion served through `retrograd-openai`'s session (which drives the
 //! `retrograd-infer` scheduler over the inference engine) must match the
 //! engine's own generation bit for bit, and switching LoRA checkpoints must
-//! activate the adapter without reloading the base model. Skipped when no
+//! select the adapter without reloading the base model. Skipped when no
 //! local model exists (override with `RETRO_CPU_FIXTURE`).
 
 mod common;
@@ -13,6 +13,7 @@ use std::sync::Arc;
 use common::serialize_models;
 use retrograd::{Device, Engine, EngineConfig, EngineKvDtype, LoraConfig, TargetSet, Trainer};
 use retrograd_infer::AdmissionMode;
+use retrograd_openai::backend::adapter_name;
 use retrograd_openai::{
     EngineLoader, ParserCache, Session, SessionOptions, Unshared, WeightsSpec, prepare,
     render_prompt,
@@ -142,7 +143,7 @@ async fn a_served_completion_matches_the_engines_own_generation_bit_for_bit() {
 }
 
 #[tokio::test]
-async fn switching_checkpoints_activates_the_adapter_without_reloading_the_base() {
+async fn switching_checkpoints_selects_the_adapter_without_reloading_the_base() {
     let _guard = serialize_models();
     let Some(fixture) = common::model_path_if_available() else {
         eprintln!("no CPU fixture; skipping");
@@ -192,8 +193,8 @@ async fn switching_checkpoints_activates_the_adapter_without_reloading_the_base(
         .expect("one choice");
     assert_eq!(sampled_a.text, expected_text_a);
 
-    // Switch to B: no reload of the base, the adapter is registered and
-    // activated per request - the answer must match an engine with B attached.
+    // Switch to B. The session selects the adapter for each request.
+    // Its answer must match an engine with B attached.
     let mut engine_b = Engine::new(&fixture, &engine_config()).expect("engine loads");
     engine_b.load_lora(&adapter_b).expect("load B");
     let expected_b = engine_b
@@ -206,14 +207,19 @@ async fn switching_checkpoints_activates_the_adapter_without_reloading_the_base(
         .expect("served under B")
         .pop()
         .expect("one choice");
-    assert_eq!(sampled_b.text, expected_text_b, "B is the active adapter");
+    assert_eq!(
+        sampled_b.text, expected_text_b,
+        "B was used for this request"
+    );
     let stats = session.stats().await.expect("loaded");
     assert_eq!(stats.adapters.len(), 2, "both checkpoints registered");
-    assert_eq!(
-        stats.adapter.as_deref(),
-        Some(adapter_b.to_string_lossy().as_ref()),
-        "B is active after its request"
-    );
+    let name_a = adapter_name(&adapter_a);
+    let name_b = adapter_name(&adapter_b);
+    assert!(stats.adapters.contains(&name_a));
+    assert!(stats.adapters.contains(&name_b));
+    // Row adapters leave the context's active adapter unset.
+    let expected_active = (!stats.row_adapters.contains(&name_b)).then_some(name_b.as_str());
+    assert_eq!(stats.adapter.as_deref(), expected_active);
     // And back to the base model.
     let sampled_base = session
         .complete(spec(&fixture, None), prompt.clone())
