@@ -2993,9 +2993,9 @@ int retro_engine_token_piece(
                                      // or the largest of each group of `label_groups`
 #define RETRO_DECIDE_POINTER 2       // q.k / sqrt(n/2), q the first half of the embeddings at
                                      // `pointer`, k the second half at each position of `reads`
-#define RETRO_DECIDE_JOINT 3         // column 0 of the first `n_scores` rows of the embeddings
-                                     // output of a head that reads the decision order of each
-                                     // token (`reads`, one per token: llama_decision_order)
+#define RETRO_DECIDE_JOINT 3         // one score per option pool span of the prompt, in span
+                                     // order (`reads`, one per token: llama_pool_span_type of
+                                     // the token's span)
 #define RETRO_DECIDE_POOLED 4        // the first `n_scores` values of the pooled embeddings of
                                      // the sequence
 #define RETRO_DECIDE_INVALID_INPUT (-4)

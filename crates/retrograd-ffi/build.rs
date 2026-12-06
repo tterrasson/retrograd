@@ -155,6 +155,7 @@ fn main() {
         // common/parsers/sources.cmake.
         "json-schema.cpp",
         "parsers/parsers.cpp",
+        "parsers/apertus.cpp",
         "parsers/cohere2moe.cpp",
         "parsers/deepseek.cpp",
         "parsers/functionary-v3-2.cpp",
@@ -174,6 +175,7 @@ fn main() {
         "parsers/ministral3.cpp",
         "parsers/muse-glimmer.cpp",
         "parsers/muse-spark.cpp",
+        "parsers/olala.cpp",
         "parsers/qwen3-coder.cpp",
         "parsers/translate-gemma.cpp",
         "peg-parser.cpp",

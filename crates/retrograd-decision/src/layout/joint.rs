@@ -17,7 +17,8 @@ pub const JOINT_MARK_QUESTION: &str = "<<clef:question>>";
 /// At the start of the span of an option.
 pub const JOINT_MARK_OPTION: &str = "<<clef:option>>";
 
-/// The decision order of a token, `llama_decision_order` of llama.cpp.
+/// The decision order of a token, `llama_pool_span_type` of llama.cpp (the span
+/// the token belongs to; 0 = no span).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecisionOrder {
     /// Not read by the head.

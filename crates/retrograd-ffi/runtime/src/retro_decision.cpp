@@ -241,7 +241,7 @@ int decide_alone(
                 return RETRO_DECIDE_INVALID_INPUT;
             }
             for (size_t i = 0; i < prompt.n_reads; ++i) {
-                if (prompt.reads[i] < LLAMA_DECISION_ORDER_NONE || prompt.reads[i] > LLAMA_DECISION_ORDER_OPTION) {
+                if (prompt.reads[i] < 0 || prompt.reads[i] > LLAMA_POOL_SPAN_TYPE_DECISION_OPTION) {
                     set_error(describe_prompt(p) + " has an unknown decision order");
                     return RETRO_DECIDE_INVALID_INPUT;
                 }
@@ -282,6 +282,13 @@ int decide_alone(
         }
         llama_batch_ext * batch = guard.batch;
         llama_batch_ext_clear(batch);
+        // retro delta: upstream's pool spans carry the decision order now - a run
+        // of entries with the same order is one span (llama_batch_ext_set_pool_span),
+        // its role is the span's type (llama_batch_ext_set_pool_span_type); the
+        // per-entry llama_batch_ext_set_decision_order is gone.
+        std::vector<int32_t> span_types; // llama_pool_span_type of span k at index k - 1
+        int32_t span = 0;                // span id of the current run, 0 = none
+        int32_t span_order = 0;          // order of the current run
         for (size_t i = 0; i < prompt.n_tokens; ++i) {
             const int32_t index = llama_batch_ext_add_token(batch, 0, prompt.tokens[i]);
             const llama_pos pos = static_cast<llama_pos>(i);
@@ -290,11 +297,34 @@ int decide_alone(
                 set_error("the decision batch could not take " + describe_prompt(p));
                 return -1;
             }
-            if (readout == RETRO_DECIDE_JOINT && prompt.reads[i] != LLAMA_DECISION_ORDER_NONE
-                    && !llama_batch_ext_set_decision_order(
-                            batch, index, static_cast<llama_decision_order>(prompt.reads[i]))) {
-                set_error("the decision batch could not take the order of " + describe_prompt(p));
-                return -1;
+            if (readout == RETRO_DECIDE_JOINT) {
+                const int32_t order = prompt.reads[i];
+                if (order != span_order) {
+                    span = order != 0 ? static_cast<int32_t>(span_types.size()) + 1 : 0;
+                    if (span != 0) {
+                        span_types.push_back(order);
+                    }
+                    span_order = order;
+                }
+                if (span != 0 && (!llama_batch_ext_set_pool_span(batch, index, span)
+                        || !llama_batch_ext_set_pool_span_type(
+                            batch, span, static_cast<llama_pool_span_type>(span_types[span - 1])))) {
+                    set_error("the decision batch could not take the span of " + describe_prompt(p));
+                    return -1;
+                }
+            }
+        }
+        if (readout == RETRO_DECIDE_JOINT) {
+            size_t n_options = 0;
+            for (int32_t type : span_types) {
+                if (type == LLAMA_POOL_SPAN_TYPE_DECISION_OPTION) {
+                    ++n_options;
+                }
+            }
+            if (n_options != prompt.n_scores) {
+                set_error(describe_prompt(p) + " has " + std::to_string(n_options)
+                        + " option spans but reads " + std::to_string(prompt.n_scores) + " scores");
+                return RETRO_DECIDE_INVALID_INPUT;
             }
         }
         if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
@@ -302,9 +332,12 @@ int decide_alone(
             return -1;
         }
         if (readout == RETRO_DECIDE_JOINT) {
-            // Row i of the output is the score of option i of the prompt.
-            for (size_t i = 0; i < prompt.n_scores; ++i) {
-                const float * embd = llama_get_embeddings_ith(ctx, static_cast<int32_t>(i));
+            // One score per option span, in span order.
+            for (size_t s = 0; s < span_types.size(); ++s) {
+                if (span_types[s] != LLAMA_POOL_SPAN_TYPE_DECISION_OPTION) {
+                    continue;
+                }
+                const float * embd = llama_get_embeddings_pool_span(ctx, static_cast<int32_t>(s) + 1);
                 if (!embd) {
                     set_error("the decode produced no embeddings for a joint decision head");
                     return -1;
