@@ -21,9 +21,9 @@
 //! decides only that a line arrived, in time, and parsed.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -58,6 +58,13 @@ const STDERR_TAIL_BYTES: usize = 8 * 1024;
 /// How long a persistent worker is given to exit on its own after its stdin is
 /// closed, before its process group is killed.
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
+
+/// How long the call that finds a worker's stdout closed waits for the rest of
+/// the story: its exit status, and the last of its stderr. Both are written by
+/// the worker before it dies but reach the parent through other threads and the
+/// kernel, so without this wait the message depends on who gets there first.
+/// Bounded, because a grandchild may hold either stream open indefinitely.
+const DEATH_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Error)]
 pub enum RewardProcessError {
@@ -586,19 +593,30 @@ fn call_once<R: DeserializeOwned>(
 /// it dead can say what it complained about. Bounded: nothing ever waits for
 /// this stream to end, so it is read forever and kept in part.
 #[derive(Default)]
-struct StderrTail(Vec<u8>);
+struct StderrTail {
+    bytes: Vec<u8>,
+    /// The stream reached its end: nothing more will be pushed.
+    ended: bool,
+}
 
 impl StderrTail {
     fn push(&mut self, chunk: &[u8]) {
-        self.0.extend_from_slice(chunk);
-        if self.0.len() > STDERR_TAIL_BYTES {
-            self.0.drain(..self.0.len() - STDERR_TAIL_BYTES);
+        self.bytes.extend_from_slice(chunk);
+        if self.bytes.len() > STDERR_TAIL_BYTES {
+            self.bytes.drain(..self.bytes.len() - STDERR_TAIL_BYTES);
         }
     }
 
     fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0).trim().to_string()
+        String::from_utf8_lossy(&self.bytes).trim().to_string()
     }
+}
+
+/// The tail, and the signal that its stream ended.
+#[derive(Default)]
+struct SharedStderr {
+    tail: Mutex<StderrTail>,
+    ended: Condvar,
 }
 
 /// A live persistent worker: the process, its stdin, the lines its stdout
@@ -609,7 +627,7 @@ struct Session {
     /// `None` only while the writer thread of a call holds it.
     stdin: Option<ChildStdin>,
     lines: Receiver<Result<String>>,
-    stderr: Arc<Mutex<StderrTail>>,
+    stderr: Arc<SharedStderr>,
 }
 
 impl Session {
@@ -627,7 +645,7 @@ impl Session {
         std::thread::spawn(move || {
             read_bounded_lines(stdout, lines_tx, MAX_COMMAND_OUTPUT_BYTES);
         });
-        let tail = Arc::new(Mutex::new(StderrTail::default()));
+        let tail = Arc::new(SharedStderr::default());
         let drained = Arc::clone(&tail);
         std::thread::spawn(move || {
             let mut stderr = stderr;
@@ -636,10 +654,14 @@ impl Session {
                 if read == 0 {
                     break;
                 }
-                if let Ok(mut tail) = drained.lock() {
+                if let Ok(mut tail) = drained.tail.lock() {
                     tail.push(&chunk[..read]);
                 }
             }
+            if let Ok(mut tail) = drained.tail.lock() {
+                tail.ended = true;
+            }
+            drained.ended.notify_all();
         });
 
         let mut session = Self {
@@ -760,9 +782,10 @@ impl Session {
             // The reader thread only disconnects on EOF: the worker closed its
             // stdout, which for a process means it is gone or going.
             Err(RecvTimeoutError::Disconnected) => {
+                let status = self.reap();
                 let stderr = self.stderr_text();
-                match self.child.try_wait() {
-                    Ok(Some(status)) if !status.success() => Err(RewardProcessError::Exited {
+                match status {
+                    Some(status) if !status.success() => Err(RewardProcessError::Exited {
                         status: status.to_string(),
                         stderr,
                     }),
@@ -776,11 +799,35 @@ impl Session {
         }
     }
 
+    /// The exit status of a worker whose stdout just closed, given a moment to
+    /// finish dying: closing stdout and being reapable are not one event.
+    fn reap(&mut self) -> Option<ExitStatus> {
+        let deadline = Instant::now() + DEATH_GRACE;
+        loop {
+            match self.child.try_wait() {
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(status) => return status,
+                Err(_) => return None,
+            }
+        }
+    }
+
+    /// What the worker wrote to stderr, once the drain thread has seen the
+    /// stream end - or after `DEATH_GRACE` if something else keeps it open.
     fn stderr_text(&self) -> String {
-        self.stderr
-            .lock()
-            .map(|tail| tail.text())
-            .unwrap_or_default()
+        let Ok(tail) = self.stderr.tail.lock() else {
+            return String::new();
+        };
+        match self
+            .stderr
+            .ended
+            .wait_timeout_while(tail, DEATH_GRACE, |tail| !tail.ended)
+        {
+            Ok((tail, _)) => tail.text(),
+            Err(_) => String::new(),
+        }
     }
 }
 
