@@ -179,68 +179,29 @@ impl Sandbox for LocalSandbox {
                 });
             }
         };
-        let stdin_task = child.stdin.take().map(|mut pipe| {
-            let input = request.stdin.unwrap_or_default();
-            tokio::spawn(async move {
-                let result = pipe.write_all(&input).await;
-                let _ = pipe.shutdown().await;
-                result
-            })
-        });
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().expect("piped child stdout");
+        let stderr = child.stderr.take().expect("piped child stderr");
         let max_output_bytes = request.max_output_bytes.min(self.limits.max_output_bytes);
-        let stdout_task = tokio::spawn(read_limited(
-            child.stdout.take().expect("piped child stdout"),
-            max_output_bytes,
-        ));
-        let stderr_task = tokio::spawn(read_limited(
-            child.stderr.take().expect("piped child stderr"),
-            max_output_bytes,
-        ));
         let pid = child.id();
-        let deadline = tokio::time::Instant::now() + request.timeout;
-        let status = match tokio::time::timeout_at(deadline, child.wait()).await {
-            Ok(status) => Some(
-                status.map_err(|error| Error::sandbox(format!("wait for '{program}': {error}")))?,
-            ),
-            Err(_) => {
-                kill_process_group(pid);
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-                None
-            }
-        };
-        let collected = tokio::time::timeout_at(deadline, async {
-            let stdout = stdout_task
-                .await
-                .map_err(|error| Error::sandbox(format!("join stdout reader: {error}")))?
-                .map_err(|error| Error::sandbox(format!("read stdout: {error}")))?;
-            let stderr = stderr_task
-                .await
-                .map_err(|error| Error::sandbox(format!("join stderr reader: {error}")))?
-                .map_err(|error| Error::sandbox(format!("read stderr: {error}")))?;
-            if let Some(task) = stdin_task {
-                let _ = task.await;
-            }
-            Ok::<_, Error>((stdout, stderr))
+        // Keep all three pipes inside the timed future. Dropping it closes
+        // them even when a grandchild inherited one or the caller cancels.
+        let collected = tokio::time::timeout(request.timeout, async {
+            tokio::join!(
+                child.wait(),
+                read_limited(stdout, max_output_bytes),
+                read_limited(stderr, max_output_bytes),
+                async move {
+                    if let Some(mut pipe) = stdin {
+                        let _ = pipe.write_all(&request.stdin.unwrap_or_default()).await;
+                    }
+                }
+            )
         })
         .await;
-        let ((stdout_bytes, stdout_cut), (stderr_bytes, stderr_cut)) = match collected {
-            Ok(result) => result?,
-            Err(_) => {
-                kill_process_group(pid);
-                return Ok(ExecOutput {
-                    exit_code: None,
-                    stdout: String::new(),
-                    stderr: format!(
-                        "command timed out after {} seconds",
-                        request.timeout.as_secs()
-                    ),
-                    timed_out: true,
-                    truncated: false,
-                });
-            }
-        };
-        if status.is_none() {
+        let Ok((status, stdout, stderr, ())) = collected else {
+            kill_process_group(pid);
+            let _ = child.kill().await;
             return Ok(ExecOutput {
                 exit_code: None,
                 stdout: String::new(),
@@ -249,9 +210,15 @@ impl Sandbox for LocalSandbox {
                     request.timeout.as_secs()
                 ),
                 timed_out: true,
-                truncated: stdout_cut || stderr_cut,
+                truncated: false,
             });
-        }
+        };
+        let status =
+            status.map_err(|error| Error::sandbox(format!("wait for '{program}': {error}")))?;
+        let (stdout_bytes, stdout_cut) =
+            stdout.map_err(|error| Error::sandbox(format!("read stdout: {error}")))?;
+        let (stderr_bytes, stderr_cut) =
+            stderr.map_err(|error| Error::sandbox(format!("read stderr: {error}")))?;
 
         let mut stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
         let mut stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
@@ -266,7 +233,7 @@ impl Sandbox for LocalSandbox {
         truncate_utf8(&mut stderr, max_output_bytes, "\n[output truncated]");
         let truncated = stdout_cut || stderr_cut || stdout.len() + stderr.len() < before;
         Ok(ExecOutput {
-            exit_code: status.and_then(|status| status.code()),
+            exit_code: status.code(),
             truncated,
             stdout,
             stderr,
