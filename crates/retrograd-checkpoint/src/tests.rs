@@ -264,6 +264,108 @@ fn a_directory_without_a_manifest_is_not_a_checkpoint() {
     assert!(error.to_string().contains("not a complete checkpoint"));
 }
 
+/// The loader joins every name the manifest declares onto the state directory
+/// and reads through the result, so a name that escapes the directory would
+/// read outside the checkpoint. Absolute paths and `..` components are
+/// refused; a nested relative name stays valid.
+#[test]
+fn a_declared_name_that_escapes_the_state_directory_is_refused() {
+    let (_tmp, root) = tempdir();
+    let state = root.join("step-000000000042.state");
+    sample()
+        .write(&state, write_sample_payloads(b"GGUF"))
+        .unwrap();
+
+    for bad in ["../outside.gguf", "/tmp/outside.gguf", "a/../../b.gguf"] {
+        let mut manifest = sample().manifest;
+        manifest.adapter = Some(bad.into());
+        fs::write(
+            state.join(MANIFEST_FILE),
+            encode(&manifest, "manifest").unwrap(),
+        )
+        .unwrap();
+        let error = Checkpoint::read(&state).unwrap_err();
+        assert!(
+            error.to_string().contains("relative path"),
+            "name {bad:?} was accepted: {error}"
+        );
+        let error = read_manifest(&state).unwrap_err();
+        assert!(
+            error.to_string().contains("relative path"),
+            "name {bad:?} was accepted by read_manifest: {error}"
+        );
+    }
+
+    // Same rule for an artifact name, joined under `artifacts/`.
+    let mut manifest = sample().manifest;
+    manifest
+        .artifacts
+        .insert("../outside.msgpack".into(), ArtifactPolicy::Recreatable);
+    fs::write(
+        state.join(MANIFEST_FILE),
+        encode(&manifest, "manifest").unwrap(),
+    )
+    .unwrap();
+    let error = Checkpoint::read(&state).unwrap_err();
+    assert!(error.to_string().contains("relative path"), "{error}");
+
+    // A nested relative name passes the name check; the refusal below is about
+    // the declared file being absent, not about its shape.
+    let mut manifest = sample().manifest;
+    manifest.adapter = Some("nested/adapter.gguf".into());
+    fs::write(
+        state.join(MANIFEST_FILE),
+        encode(&manifest, "manifest").unwrap(),
+    )
+    .unwrap();
+    let error = Checkpoint::read(&state).unwrap_err();
+    assert!(
+        error.to_string().contains("missing"),
+        "a nested relative name should reach the file check: {error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_intermediate_symlink_cannot_redirect_a_checkpoint_member() {
+    let (_tmp, root) = tempdir();
+    let state = root.join("step.state");
+    sample()
+        .write(&state, write_sample_payloads(b"GGUF"))
+        .unwrap();
+    std::os::unix::fs::symlink(&root, state.join("nested")).unwrap();
+    let mut manifest = sample().manifest;
+    manifest.adapter = Some("nested/step.gguf".into());
+    fs::write(
+        state.join(MANIFEST_FILE),
+        encode(&manifest, "manifest").unwrap(),
+    )
+    .unwrap();
+    let error = Checkpoint::read(&state).unwrap_err();
+    assert!(error.to_string().contains("links outside"), "{error}");
+}
+
+#[test]
+fn unsafe_names_are_refused_before_writing_payloads() {
+    let (_tmp, root) = tempdir();
+    let state = root.join("step.state");
+    let mut checkpoint = sample();
+    checkpoint.manifest.adapter = Some("../outside.gguf".into());
+    assert!(
+        checkpoint
+            .write(&state, |_| panic!("invalid adapter reached writer"))
+            .is_err()
+    );
+    let mut checkpoint = sample();
+    checkpoint.artifacts.insert("../../outside".into(), vec![]);
+    assert!(
+        checkpoint
+            .write(&state, |_| panic!("invalid artifact reached writer"))
+            .is_err()
+    );
+    assert!(!state.exists());
+}
+
 #[test]
 fn a_declared_state_file_that_is_missing_is_refused() {
     let (_tmp, root) = tempdir();

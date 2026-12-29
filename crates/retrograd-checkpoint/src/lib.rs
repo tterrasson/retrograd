@@ -391,13 +391,32 @@ pub struct Checkpoint {
 /// directory is complete.
 pub fn read_manifest(state_dir: &Path) -> Result<Manifest> {
     let state_dir = readable_state_dir(state_dir)?;
-    let manifest: Manifest = read_file(&state_dir, MANIFEST_FILE).map_err(|_| {
+    read_manifest_in(&state_dir)
+}
+
+fn read_manifest_in(state_dir: &Path) -> Result<Manifest> {
+    let manifest: Manifest = read_file(state_dir, MANIFEST_FILE).map_err(|_| {
         Error::checkpoint(format!(
             "{} is not a complete checkpoint: {MANIFEST_FILE} is missing or unreadable",
             state_dir.display()
         ))
     })?;
     expect_version(manifest.format_version, "manifest")?;
+    validate_manifest_names(&manifest)?;
+    for name in manifest
+        .files
+        .iter()
+        .chain(manifest.adapter.iter())
+        .chain(manifest.trainable.iter().map(|bundle| &bundle.file))
+    {
+        member_path(state_dir, name)?;
+    }
+    if !manifest.artifacts.is_empty() {
+        let artifacts = member_path(state_dir, ARTIFACTS_DIR)?;
+        for name in manifest.artifacts.keys() {
+            member_path(&artifacts, name)?;
+        }
+    }
     Ok(manifest)
 }
 
@@ -464,7 +483,7 @@ impl OptimizerStateReader {
     /// disagrees with what the optimizer record declares.
     pub fn open(state_dir: &Path, optimizer: &Optimizer) -> Result<Self> {
         let state_dir = readable_state_dir(state_dir)?;
-        let path = state_dir.join(OPTIMIZER_STATE_FILE);
+        let path = member_path(&state_dir, OPTIMIZER_STATE_FILE)?;
         let file = fs::File::open(&path).map_err(|error| {
             Error::checkpoint(format!(
                 "checkpoint optimizer state {} is unreadable: {error}",
@@ -513,6 +532,9 @@ impl OptimizerStateReader {
         let mut done = 0_u64;
         while done < slot.n_bytes {
             let remaining = slot.n_bytes - done;
+            // `staging.len() as u64` widens exactly, and the `min` keeps the
+            // result within `staging.len()`, so narrowing back to `usize` is
+            // exact on every platform.
             let want = remaining.min(staging.len() as u64) as usize;
             self.file
                 .read_exact(&mut staging[..want])
@@ -565,7 +587,7 @@ fn decode<T: DeserializeOwned>(bytes: &[u8], what: &str) -> Result<T> {
 }
 
 fn read_file<T: DeserializeOwned>(state_dir: &Path, name: &str) -> Result<T> {
-    let path = state_dir.join(name);
+    let path = member_path(state_dir, name)?;
     let bytes = fs::read(&path).map_err(|error| {
         Error::checkpoint(format!(
             "checkpoint file {} is unreadable: {error}",
@@ -620,6 +642,60 @@ fn expect_version(actual: u32, what: &str) -> Result<()> {
     )))
 }
 
+/// Check existing components, including intermediate directories. Missing
+/// members are handled by the caller according to their artifact policy.
+/// As with the subsequent opens, the checkpoint must be stable during a read.
+fn member_path(directory: &Path, name: &str) -> Result<PathBuf> {
+    let mut path = directory.to_path_buf();
+    for component in Path::new(name).components() {
+        path.push(component);
+        if path.is_symlink() && !path.canonicalize()?.starts_with(directory.canonicalize()?) {
+            return Err(Error::checkpoint(format!(
+                "checkpoint member '{name}' links outside {}",
+                directory.display()
+            )));
+        }
+    }
+    Ok(path)
+}
+
+/// A name the manifest declares must stay inside the state directory: the
+/// loader joins it onto `state_dir` (or onto `artifacts/`) and reads through
+/// the result, so an absolute path or a `..` component would read outside the
+/// checkpoint. Nested relative names remain valid - only traversal is refused.
+fn validate_member_name(name: &str, what: &str) -> Result<()> {
+    let path = Path::new(name);
+    let plain = !name.is_empty()
+        && !path.is_absolute()
+        && path
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)));
+    if !plain {
+        return Err(Error::checkpoint(format!(
+            "checkpoint {what} name '{name}' is not a relative path inside the state directory"
+        )));
+    }
+    Ok(())
+}
+
+/// Every name the manifest declares, checked before any of them is joined onto
+/// a directory and read through.
+fn validate_manifest_names(manifest: &Manifest) -> Result<()> {
+    for name in &manifest.files {
+        validate_member_name(name, "file")?;
+    }
+    if let Some(adapter) = &manifest.adapter {
+        validate_member_name(adapter, "adapter")?;
+    }
+    if let Some(bundle) = &manifest.trainable {
+        validate_member_name(&bundle.file, "trainable bundle")?;
+    }
+    for name in manifest.artifacts.keys() {
+        validate_member_name(name, "artifact")?;
+    }
+    Ok(())
+}
+
 impl Checkpoint {
     /// Writes the checkpoint atomically: everything lands in a sibling
     /// temporary directory, the manifest is written last, then the directory is
@@ -642,6 +718,10 @@ impl Checkpoint {
             path = %state_dir.display()
         );
         let _entered = span.enter();
+        validate_manifest_names(&self.manifest)?;
+        for name in self.artifacts.keys() {
+            validate_member_name(name, "artifact")?;
+        }
         let parent = state_dir.parent().ok_or_else(|| {
             Error::checkpoint("a checkpoint state directory must have a parent directory")
         })?;
@@ -696,11 +776,15 @@ impl Checkpoint {
         if let Some(adapter) = &self.manifest.adapter {
             let export = state_dir.with_extension("gguf");
             let temporary_export = parent.join(format!(".{stem}.export-{token}.gguf"));
-            fs::copy(state_dir.join(adapter), &temporary_export)?;
-            if export.exists() {
-                fs::remove_file(&export)?;
+            // Staged beside its final name and renamed, like the directory
+            // above. A failure at any step must not leave the staging file
+            // behind in the checkpoints directory.
+            let published = fs::copy(state_dir.join(adapter), &temporary_export)
+                .and_then(|_| fs::rename(&temporary_export, &export));
+            if let Err(error) = published {
+                let _ = fs::remove_file(&temporary_export);
+                return Err(error.into());
             }
-            fs::rename(&temporary_export, export)?;
         }
         tracing::info!(target: "retrograd::checkpoint", "checkpoint published");
         Ok(())
@@ -781,7 +865,11 @@ impl Checkpoint {
             let artifacts = temporary_dir.join(ARTIFACTS_DIR);
             fs::create_dir_all(&artifacts)?;
             for (name, bytes) in &self.artifacts {
-                fs::write(artifacts.join(name), bytes)?;
+                let path = artifacts.join(name);
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(path, bytes)?;
             }
         }
         // Last, and only after everything above landed.
@@ -810,13 +898,7 @@ impl Checkpoint {
         );
         let _entered = span.enter();
         let state_dir = readable_state_dir(state_dir)?;
-        let manifest: Manifest = read_file(&state_dir, MANIFEST_FILE).map_err(|_| {
-            Error::checkpoint(format!(
-                "{} is not a complete checkpoint: {MANIFEST_FILE} is missing or unreadable",
-                state_dir.display()
-            ))
-        })?;
-        expect_version(manifest.format_version, "manifest")?;
+        let manifest = read_manifest_in(&state_dir)?;
         for name in &manifest.files {
             if !state_dir.join(name).is_file() {
                 return Err(Error::checkpoint(format!(
@@ -848,7 +930,9 @@ impl Checkpoint {
                 .trainable
                 .as_ref()
                 .map(|bundle| state_dir.join(&bundle.file)),
-            (optimizer.state_bytes > 0).then(|| state_dir.join(OPTIMIZER_STATE_FILE)),
+            (optimizer.state_bytes > 0)
+                .then(|| member_path(&state_dir, OPTIMIZER_STATE_FILE))
+                .transpose()?,
         ]
         .into_iter()
         .flatten()
