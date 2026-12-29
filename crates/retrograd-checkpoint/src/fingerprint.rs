@@ -64,6 +64,11 @@ impl Fingerprinter {
 /// cannot have changed. The cached entry is used only while size and mtime
 /// still agree, so a model replaced under a live run is re-read rather than
 /// asserted from memory.
+///
+/// The cache is a memo, not a record: it is bounded at `CACHE_MAX_ENTRIES`
+/// paths and cleared whole when full, so a long-lived process that
+/// fingerprints many models over its lifetime does not retain one entry per
+/// path forever.
 pub fn fingerprint_file_cached(path: &Path) -> Result<String> {
     type Cache = Mutex<HashMap<PathBuf, (u64, Option<SystemTime>, String)>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
@@ -81,15 +86,21 @@ pub fn fingerprint_file_cached(path: &Path) -> Result<String> {
         return Ok(fingerprint);
     }
     let fingerprint = fingerprint_file(path)?;
-    cache
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .insert(
-            path.to_path_buf(),
-            (identity.0, identity.1, fingerprint.clone()),
-        );
+    let mut cache = cache.lock().unwrap_or_else(|error| error.into_inner());
+    if cache.len() >= CACHE_MAX_ENTRIES && !cache.contains_key(path) {
+        cache.clear();
+    }
+    cache.insert(
+        path.to_path_buf(),
+        (identity.0, identity.1, fingerprint.clone()),
+    );
     Ok(fingerprint)
 }
+
+/// Most paths a process-wide fingerprint cache retains before it is cleared
+/// whole. A run fingerprints its one base model; the bound exists for a server
+/// that sees many models over its lifetime, not for that case.
+const CACHE_MAX_ENTRIES: usize = 64;
 
 /// SHA-256 of a large file, streamed so model identity does not require holding
 /// a GGUF in memory.
