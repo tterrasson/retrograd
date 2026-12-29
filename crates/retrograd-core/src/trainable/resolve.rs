@@ -426,20 +426,64 @@ fn expand_module_alias(alias: &str) -> Option<&'static [&'static str]> {
 }
 
 fn wildcard_match(pattern: &str, value: &str) -> bool {
-    let pattern: Vec<char> = pattern.chars().collect();
-    let value: Vec<char> = value.chars().collect();
-    fn walk(pattern: &[char], value: &[char]) -> bool {
-        match pattern.first() {
-            None => value.is_empty(),
-            Some('*') => {
-                let rest = &pattern[1..];
-                (0..=value.len()).any(|split| walk(rest, &value[split..]))
-            }
-            Some(head) => match value.first() {
-                Some(first) if first == head => walk(&pattern[1..], &value[1..]),
-                _ => false,
-            },
-        }
+    // Only '*' is special. Anchor the ends, then take the earliest match of
+    // each literal so the remaining patterns have as much room as possible.
+    // All slices are at UTF-8 boundaries and no backtracking table is needed.
+    let Some((prefix, rest)) = pattern.split_once('*') else {
+        return pattern == value;
+    };
+    let Some(remaining) = value.strip_prefix(prefix) else {
+        return false;
+    };
+    let (middle, suffix) = rest.rsplit_once('*').unwrap_or(("", rest));
+    let Some(mut remaining) = remaining.strip_suffix(suffix) else {
+        return false;
+    };
+    for literal in middle.split('*').filter(|s| !s.is_empty()) {
+        let Some((_, tail)) = remaining.split_once(literal) else {
+            return false;
+        };
+        remaining = tail;
     }
-    walk(&pattern, &value)
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wildcard_match;
+
+    #[test]
+    fn a_star_heavy_pattern_that_misses_terminates() {
+        // The recursive matcher this replaces tried every split of every
+        // star: eight stars over a thirty-character name that misses is
+        // millions of paths.
+        assert!(!wildcard_match(
+            "*a*a*a*a*a*a*a*b",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ));
+    }
+
+    #[test]
+    fn the_glob_semantics_are_unchanged() {
+        assert!(wildcard_match("blk.*.attn_q.weight", "blk.3.attn_q.weight"));
+        assert!(wildcard_match(
+            "blk.*.attn_q.weight",
+            "blk.10.attn_q.weight"
+        ));
+        assert!(!wildcard_match(
+            "blk.*.attn_q.weight",
+            "blk.3.attn_k.weight"
+        ));
+        assert!(!wildcard_match("blk.*.attn_q.weight", "attn_q.weight"));
+        assert!(wildcard_match("*", "anything"));
+        assert!(wildcard_match("", ""));
+        assert!(!wildcard_match("", "x"));
+        assert!(wildcard_match("a*c", "abc"));
+        assert!(!wildcard_match("a*c", "ab"));
+        assert!(wildcard_match("a**b", "ab"));
+        assert!(wildcard_match("*a*a", "aa"));
+        assert!(!wildcard_match("*a*a", "a"));
+        assert!(wildcard_match("é*中*🙂", "éö中🙂"));
+        assert!(!wildcard_match("ab*bc", "abc"));
+    }
 }
