@@ -77,6 +77,34 @@ async fn live_containers(client: &DockerClient, run: &str) -> usize {
         .len()
 }
 
+#[tokio::test]
+async fn cancelling_after_daemon_creation_removes_the_unclaimed_container() {
+    let run = run_id();
+    let client = client().await;
+    let pool = pool(ReusePolicy::Never, ContainerSpec::new(image()), &run).await;
+    let mut acquiring = pool.acquire();
+    // Poll just once: the daemon can finish, but the pool cannot take delivery.
+    assert!(futures_util::FutureExt::now_or_never(&mut acquiring).is_none());
+    let wait_for = |expected| {
+        let client = &client;
+        let run = &run;
+        async move {
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while live_containers(client, run).await != expected {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .expect("container count must converge")
+        }
+    };
+    wait_for(1).await;
+    drop(acquiring);
+    assert_eq!(pool.live(), 0);
+    wait_for(0).await;
+    pool.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_container_round_trips_commands_and_files() {
     let run = run_id();

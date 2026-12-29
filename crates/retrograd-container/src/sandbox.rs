@@ -680,6 +680,20 @@ impl ContainerSource {
     }
 }
 
+/// A create request can reach the daemon just before the caller cancels.
+/// Keep ownership of its result until the pool receives a ready sandbox.
+struct PendingContainer(Option<Arc<ContainerSandbox>>);
+
+impl Drop for PendingContainer {
+    fn drop(&mut self) {
+        if let Some(sandbox) = self.0.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(async move { sandbox.destroy().await });
+        }
+    }
+}
+
 #[async_trait]
 impl SandboxSource for ContainerSource {
     async fn create(&self) -> Result<Arc<dyn ManagedSandbox>> {
@@ -688,49 +702,42 @@ impl SandboxSource for ContainerSource {
             self.labels.to_map().into_iter().collect(),
             self.client.engine(),
         );
-        let created = self
-            .client
-            .docker()
-            .create_container(None::<CreateContainerOptions>, body)
-            .await
-            .map_err(|error| docker_error("create a sandbox container", error))?;
-        if let Err(error) = self
-            .client
-            .docker()
-            .start_container(&created.id, None::<StartContainerOptions>)
-            .await
-        {
-            // `AutoRemove` only collects a container that ran: one that never
-            // started would sit on the daemon until the next run's reap, so
-            // the create is undone here rather than left to the reaper.
-            let options = RemoveContainerOptionsBuilder::default()
-                .force(true)
-                .v(true)
-                .build();
-            if let Err(remove_error) = self
-                .client
+        // Finish the create RPC even if the waiter goes away. In that case
+        // Tokio drops the task output, which owns the cleanup guard.
+        let client = self.client.clone();
+        let limits = self.spec.limits();
+        let timeout_wrapper = self.spec.timeout_wrapper;
+        let metrics = self.metrics.clone();
+        let mut pending = tokio::spawn(async move {
+            let created = client
                 .docker()
-                .remove_container(&created.id, Some(options))
+                .create_container(None::<CreateContainerOptions>, body)
                 .await
-            {
-                tracing::warn!(
-                    error = %remove_error,
-                    "removing a container that failed to start failed"
-                );
-            }
-            return Err(docker_error("start a sandbox container", error));
+                .map_err(|error| docker_error("create a sandbox container", error))?;
+            let sandbox =
+                ContainerSandbox::new(client, created.id, limits, timeout_wrapper, metrics);
+            Ok::<_, Error>(PendingContainer(Some(Arc::new(sandbox))))
+        })
+        .await
+        .map_err(|error| Error::sandbox(format!("join container creation: {error}")))??;
+
+        let sandbox = pending.0.as_ref().expect("new container");
+        let ready = async {
+            self.client
+                .docker()
+                .start_container(&sandbox.id, None::<StartContainerOptions>)
+                .await
+                .map_err(|error| docker_error("start a sandbox container", error))?;
+            sandbox.check_capabilities().await
         }
-        let sandbox = Arc::new(ContainerSandbox::new(
-            self.client.clone(),
-            created.id,
-            self.spec.limits(),
-            self.spec.timeout_wrapper,
-            self.metrics.clone(),
-        ));
-        if let Err(error) = sandbox.check_capabilities().await {
+        .await;
+        if let Err(error) = ready {
+            // AutoRemove cannot collect a container that never started.
             sandbox.destroy().await;
+            pending.0.take();
             return Err(error);
         }
+        let sandbox = pending.0.take().expect("ready container");
         Ok(Arc::new(ContainerInstance { sandbox }))
     }
 
