@@ -839,7 +839,7 @@ fn summarize(segment: u32, update: u32, index: &UpdateIndex) -> UpdateEntry {
         rollouts: index.rollouts.len(),
         trained,
         // A mean of at most a few thousand rewards: the count is exact in f32.
-        reward_mean: (reward_count > 0).then(|| reward_sum / reward_count as f32),
+        reward_mean: (reward_count > 0).then_some(reward_sum / reward_count as f32),
         reward_min: (reward_count > 0).then_some(reward_min),
         reward_max: (reward_count > 0).then_some(reward_max),
     }
