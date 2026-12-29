@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { mdiUpload } from '@mdi/js'
 import { useUploadDataset } from '@/api/datasets'
 import type { DatasetView } from '@/api/types'
@@ -27,30 +27,37 @@ function stop() {
 
 async function submit() {
   if (!file.value) return
+  // A second submit supersedes the upload in flight.
+  controller?.abort()
   failure.value = null
   loaded.value = 0
   total.value = file.value.size
-  controller = new AbortController()
+  const current = new AbortController()
+  controller = current
   try {
     const dataset = await upload.mutateAsync({
       file: file.value,
       name: name.value.trim() || undefined,
       format: format.value?.trim() || undefined,
-      signal: controller.signal,
+      signal: current.signal,
       onProgress: (done, size) => {
+        if (current.signal.aborted) return
         loaded.value = done
         total.value = size
       },
     })
+    if (current.signal.aborted) return
     emit('uploaded', dataset)
     file.value = null
     name.value = ''
   } catch (error) {
-    failure.value = error
+    // Stopped, superseded or unmounted: an aborted upload is not a failure.
+    if (!current.signal.aborted) failure.value = error
   } finally {
-    controller = null
+    if (controller === current) controller = null
   }
 }
+onScopeDispose(() => controller?.abort())
 </script>
 
 <template>

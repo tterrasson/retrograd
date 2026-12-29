@@ -13,25 +13,31 @@ const tokenize = useTokenize()
 const tokenization = ref<DatasetTokenization | null>(null)
 const failure = ref<unknown>(null)
 const chosen = ref<string | null>(props.model ?? null)
+// An in-flight answer is applied only while its request is still the latest.
+let request = 0
 
 watch(
-  () => [props.dataset.id, props.model] as const,
+  [() => props.dataset.id, () => props.model, chosen],
   ([, model]) => {
+    request++
     tokenization.value = null
     failure.value = null
-    chosen.value = model ?? chosen.value
     if (model) void run()
   },
   { immediate: true },
 )
 
 async function run() {
-  if (!chosen.value) return
+  const model = props.model ?? chosen.value
+  if (!model) return
+  const ticket = ++request
+  const id = props.dataset.id
   failure.value = null
   try {
-    tokenization.value = await tokenize.mutateAsync({ id: props.dataset.id, model: chosen.value })
+    const result = await tokenize.mutateAsync({ id, model })
+    if (ticket === request) tokenization.value = result
   } catch (error) {
-    failure.value = error
+    if (ticket === request) failure.value = error
   }
 }
 </script>

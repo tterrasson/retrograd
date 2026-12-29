@@ -46,11 +46,10 @@ function setQuery(name: 'status' | 'algorithm', value: string | null) {
   void router.replace({ query })
 }
 
-let algorithmTimer: ReturnType<typeof setTimeout> | undefined
 const algorithmInput = ref(algorithm.value)
-watch(algorithmInput, (value) => {
-  if (algorithmTimer) clearTimeout(algorithmTimer)
-  algorithmTimer = setTimeout(() => setQuery('algorithm', value.trim() || null), 400)
+watch(algorithmInput, (value, _, onCleanup) => {
+  const timer = setTimeout(() => setQuery('algorithm', value.trim() || null), 400)
+  onCleanup(() => clearTimeout(timer))
 })
 </script>
 

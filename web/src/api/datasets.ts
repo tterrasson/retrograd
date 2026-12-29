@@ -85,6 +85,10 @@ export function uploadDataset(file: File, options: UploadOptions = {}): Promise<
   if (options.format) query.set('format', options.format)
   const url = `/v1/datasets${query.size ? `?${query}` : ''}`
   return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new ApiProblem({ status: 0, type: 'aborted', title: 'cancelled' }))
+      return
+    }
     const request = new XMLHttpRequest()
     request.open('POST', url)
     request.setRequestHeader('Content-Type', uploadMediaType(file))
@@ -108,7 +112,9 @@ export function uploadDataset(file: File, options: UploadOptions = {}): Promise<
       reject(new ApiProblem({ status: 0, type: 'network', title: 'upload failed' }))
     request.onabort = () =>
       reject(new ApiProblem({ status: 0, type: 'aborted', title: 'cancelled' }))
-    options.signal?.addEventListener('abort', () => request.abort())
+    const abort = () => request.abort()
+    options.signal?.addEventListener('abort', abort)
+    request.onloadend = () => options.signal?.removeEventListener('abort', abort)
     request.send(file)
   })
 }

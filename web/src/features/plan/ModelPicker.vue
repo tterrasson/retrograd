@@ -30,19 +30,20 @@ const headers = [
   { title: 'Role', key: 'role' },
 ]
 
-let controller: AbortController | null = null
 watch(
   model,
-  async (path) => {
-    controller?.abort()
+  async (path, _, onCleanup) => {
     report.value = null
     preflightError.value = null
     if (!path) return
-    controller = new AbortController()
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    const { signal } = controller
     try {
-      report.value = await preflight.mutateAsync({ model: path, signal: controller.signal })
+      const result = await preflight.mutateAsync({ model: path, signal })
+      if (!signal.aborted) report.value = result
     } catch (error) {
-      if ((error as { type?: string }).type !== 'aborted') preflightError.value = error
+      if (!signal.aborted) preflightError.value = error
     }
   },
   { immediate: true },
