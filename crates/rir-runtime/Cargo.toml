@@ -8,6 +8,7 @@ description = "RIR - runs the generated shaders on a real Vulkan, CUDA or Metal 
 
 [dependencies]
 thiserror.workspace = true
+tempfile.workspace = true
 # Load Vulkan dynamically so builds need no SDK and a missing driver remains a
 # recoverable runtime error.
 ash = { version = "0.38", default-features = false, features = ["loaded"] }
@@ -60,7 +61,6 @@ rir-emit.workspace = true
 # Timing tests and offline search share the same emit, build, and measurement
 # path. The resulting dependency cycle is test-only and accepted by Cargo.
 rir-sweep.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

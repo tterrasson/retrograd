@@ -21,7 +21,7 @@
 
 use std::cell::Cell;
 use std::ffi::{CString, OsString, c_char, c_void};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -146,8 +146,8 @@ fn probe_nvcc() -> Result<Vec<String>, RuntimeError> {
             "CUDA compiler unavailable (set CUDACXX or put nvcc in PATH)".into(),
         ));
     }
-    let dir = std::env::temp_dir().join(format!("rir-cuda-probe-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    let scratch = tempfile::tempdir()?;
+    let dir = scratch.path();
     let probe = dir.join("probe.cu");
     std::fs::write(&probe, "__global__ void rir_probe() {}\n")?;
 
@@ -188,7 +188,6 @@ fn probe_nvcc() -> Result<Vec<String>, RuntimeError> {
                 }
             }
         });
-    let _ = std::fs::remove_dir_all(&dir);
     found.ok_or_else(|| {
         RuntimeError::NoToolkit(format!(
             "nvcc compiles nothing here (set RIR_NVCC_CCBIN): {}",
@@ -263,14 +262,6 @@ unsafe fn symbol<T: Copy>(lib: &Library, name: &str) -> Result<T, RuntimeError> 
 
 /// Serial number of the next `Gpu` opened by this process.
 ///
-/// The working directory has to be unique **per instance**, not per process, and
-/// that is not a precaution: `cargo test` runs its tests on threads of one
-/// process, several of them open a `Gpu`, and every instance compiles a harness
-/// under the name `rir_rt_harness`. Sharing the directory made two `nvcc`
-/// invocations write one shared object, and made the first `Drop` remove a
-/// directory the others were still building in.
-static INSTANCES: AtomicU64 = AtomicU64::new(0);
-
 /// The device, and the host half of the loop.
 pub struct Gpu {
     name: String,
@@ -287,7 +278,8 @@ pub struct Gpu {
     sync: FnSync,
     /// Dropped last: every pointer above lives in it.
     _harness: Library,
-    dir: PathBuf,
+    // Per instance, cleaned up even if harness compilation or loading fails.
+    dir: tempfile::TempDir,
     /// Serial number of the next kernel built here, so two builds of one
     /// artifact on one device do not share a directory either.
     builds: AtomicU64,
@@ -300,13 +292,8 @@ impl Gpu {
     /// (`NoDevice`). A caller therefore knows *why* it skips, which is the
     /// property the Vulkan half has and the reason it is worth having here.
     pub fn open() -> Result<Gpu, RuntimeError> {
-        let dir = std::env::temp_dir().join(format!(
-            "rir-cuda-{}-{}",
-            std::process::id(),
-            INSTANCES.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir)?;
-        let harness = compile_and_load(&dir, "rir_rt_harness", HARNESS)?;
+        let dir = tempfile::tempdir()?;
+        let harness = compile_and_load(dir.path(), "rir_rt_harness", HARNESS)?;
         // SAFETY: the symbols below are the ones `HARNESS` defines, with the
         // signatures written next to them.
         let (count, name_of, shared, threads, cc, alloc, free, upload, download, sync) = unsafe {
@@ -460,7 +447,7 @@ impl Gpu {
         // The serial number, and not the artifact alone: nothing forbids
         // building one artifact twice on one device, and two builds sharing a
         // directory would have one `nvcc` overwrite the other's source.
-        let dir = self.dir.join(format!(
+        let dir = self.dir.path().join(format!(
             "build-{}-{}",
             self.builds.fetch_add(1, Ordering::Relaxed),
             unit.artifact
@@ -500,14 +487,6 @@ impl Gpu {
             op: "cudaDeviceSynchronize",
             detail,
         })
-    }
-}
-
-impl Drop for Gpu {
-    fn drop(&mut self) {
-        // The sources and objects this process compiled. Failing to remove them
-        // is not an error worth propagating out of a destructor.
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

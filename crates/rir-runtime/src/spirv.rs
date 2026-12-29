@@ -7,12 +7,9 @@
 
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 use crate::RuntimeError;
-
-/// Discriminant for temporary files within a process.
-static NEXT_OUTPUT: AtomicU64 = AtomicU64::new(0);
 
 /// Subgroup collectives require SPIR-V 1.3, hence a Vulkan 1.1 target.
 const COMPILERS: [(&str, &[&str]); 2] = [
@@ -26,34 +23,42 @@ const COMPILERS: [(&str, &[&str]); 2] = [
     ),
 ];
 
+/// The compiler this machine has, probed once per process.
+///
+/// The probe spawns `<compiler> --version`; doing it on every compilation
+/// paid one or two process spawns per shader for an answer that cannot change
+/// during the process - the CUDA half caches its own `nvcc` probe the same way
+/// (`nvcc_flags`).
+fn compiler() -> Option<(&'static str, &'static [&'static str])> {
+    static COMPILER: OnceLock<Option<(&'static str, &'static [&'static str])>> = OnceLock::new();
+    *COMPILER.get_or_init(|| {
+        COMPILERS
+            .iter()
+            .find(|(c, _)| {
+                Command::new(c)
+                    .arg("--version")
+                    .output()
+                    .is_ok_and(|output| output.status.success())
+            })
+            .copied()
+    })
+}
+
 /// Compiles a generated `kernel.comp` and returns the SPIR-V words.
 pub fn compile_glsl(comp: &Path) -> Result<Vec<u32>, RuntimeError> {
-    let Some((cmd, args)) = COMPILERS
-        .iter()
-        .find(|(c, _)| Command::new(c).arg("--version").output().is_ok())
-    else {
+    let Some((cmd, args)) = compiler() else {
         return Err(RuntimeError::NoCompiler);
     };
 
-    // Unique output name per call: the PID separates processes and the counter
-    // separates calls within one process. Without it, two concurrent
-    // compilations of the *same* kernel overwrite or delete each other's output.
-    let stem = comp
-        .parent()
-        .and_then(|p| p.file_name())
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "kernel".to_string());
-    let seq = NEXT_OUTPUT.fetch_add(1, Ordering::Relaxed);
-    let out = std::env::temp_dir().join(format!("rir-{stem}-{}-{seq}.spv", std::process::id()));
-
+    let scratch = tempfile::tempdir()?;
+    let out = scratch.path().join("kernel.spv");
     let status = Command::new(cmd)
-        .args(*args)
+        .args(args)
         .arg(&out)
         .arg(comp)
         .output()
         .map_err(|e| RuntimeError::Compile(format!("executing {cmd}: {e}")))?;
     if !status.status.success() {
-        let _ = std::fs::remove_file(&out);
         return Err(RuntimeError::Compile(format!(
             "{cmd} on {}:\n{}{}",
             comp.display(),
@@ -62,8 +67,7 @@ pub fn compile_glsl(comp: &Path) -> Result<Vec<u32>, RuntimeError> {
         )));
     }
 
-    let bytes = std::fs::read(&out)?;
-    let _ = std::fs::remove_file(&out);
+    let bytes = std::fs::read(out)?;
     if bytes.len() % 4 != 0 {
         return Err(RuntimeError::Compile(
             "SPIR-V size is not a multiple of 4".into(),

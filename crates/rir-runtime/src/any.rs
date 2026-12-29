@@ -148,20 +148,12 @@ impl AnyGpu {
     ) -> Result<AnyPipeline<'_>, RuntimeError> {
         match self {
             AnyGpu::Vulkan(g) => {
-                // `compile_glsl` takes a path, as the AOT pipeline calls it, so
-                // the text goes back through a file. One per process and per
-                // artifact: two lanes must not write each other's shader.
-                let dir = std::env::temp_dir().join(format!(
-                    "rir-any-{}-{}",
-                    std::process::id(),
-                    artifact.artifact
-                ));
-                std::fs::create_dir_all(&dir)?;
-                let comp = dir.join("kernel.comp");
+                // Concurrent builds of the same shader need separate scratch files.
+                let dir = tempfile::tempdir()?;
+                let comp = dir.path().join("kernel.comp");
                 std::fs::write(&comp, artifact.source)?;
-                let spirv = crate::compile_glsl(&comp);
-                let _ = std::fs::remove_dir_all(&dir);
-                g.build(manifest, &spirv?).map(AnyPipeline::Vulkan)
+                let spirv = crate::compile_glsl(&comp)?;
+                g.build(manifest, &spirv).map(AnyPipeline::Vulkan)
             }
             #[cfg(feature = "cuda")]
             AnyGpu::Cuda(g) => g
