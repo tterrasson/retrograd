@@ -412,7 +412,7 @@ impl RunHandle {
     /// What a paginated reader needs: the disk path hands events over as they
     /// are read, so a page that fills up stops the read where it stands
     /// instead of materializing a whole history in memory. The ring path is
-    /// bounded by [`EVENT_RING`] already; its matches are copied out before
+    /// bounded by `EVENT_RING` already; its matches are copied out before
     /// `keep` runs, so no lock is held across the callback.
     pub fn replay_while(&self, since: u64, keep: &mut dyn FnMut(Arc<dto::RunEvent>) -> bool) {
         let from_ring = {
