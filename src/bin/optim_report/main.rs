@@ -154,6 +154,14 @@ fn parse() -> Result<Option<Options>, String> {
             other => return Err(format!("unknown flag '{other}'")),
         }
     }
+    // --steps 0 would report zeroed step times and --seeds 0 a NaN curve with an
+    // infinite spread: both are refused here rather than printed as figures.
+    if options.steps == 0 {
+        return Err("--steps must be at least 1".to_string());
+    }
+    if options.seeds == 0 {
+        return Err("--seeds must be at least 1".to_string());
+    }
     if options.sections.is_empty() {
         options.sections = vec![Section::Quality, Section::Cost, Section::Curves];
     }

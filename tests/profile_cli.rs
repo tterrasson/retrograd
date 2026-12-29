@@ -92,6 +92,20 @@ fn the_micro_batch_accepts_the_sweep_values() {
 }
 
 #[test]
+fn invalid_rollout_geometry_is_rejected_before_loading_the_model() {
+    for (flag, value, constraint) in [
+        ("--group-size", "0", "group size"),
+        ("--prompts", "0", "--prompts"),
+        #[cfg(target_pointer_width = "64")]
+        ("--group-size", "4294967296", "does not fit in u32"),
+    ] {
+        let output = run(&[SMOKE_GRPO, flag, value]);
+        assert!(!output.status.success());
+        assert!(stderr(&output).contains(constraint), "{}", stderr(&output));
+    }
+}
+
+#[test]
 fn unknown_flags_are_reported() {
     let output = run(&["--nope"]);
     assert!(!output.status.success());

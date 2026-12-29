@@ -195,6 +195,19 @@ fn apply_micro_batch_and_packing(
     group_size: usize,
     per_update: usize,
 ) -> retrograd::Result<()> {
+    // The config file's group_size is validated when the document loads, but
+    // --group-size overrides it afterwards, so the bound is checked here too:
+    // the geometry below narrows it to u32 and a silent truncation would put a
+    // wrong n_seq_max into the engine config.
+    let group_size_u32 = u32::try_from(group_size).map_err(|_| {
+        retrograd::Error::invalid(format!("group size {group_size} does not fit in u32"))
+    })?;
+    if group_size_u32 == 0 {
+        return Err(retrograd::Error::invalid("group size must be at least 1"));
+    }
+    if per_update == 0 {
+        return Err(retrograd::Error::invalid("--prompts must be at least 1"));
+    }
     if let Some(value) = options.micro_batch {
         // Reject invalid geometry before loading the model. Rollout optimizer
         // windows are fixed at `ctx`, so the micro-batch must divide that value.
@@ -207,13 +220,14 @@ fn apply_micro_batch_and_packing(
         }
         run_config.training.n_ubatch = value;
     }
-    run_config.training.n_seq_max = group_size as u32;
+    run_config.training.n_seq_max = group_size_u32;
+    // Capped at 256 before the narrowing cast, so the `as u32` cannot truncate.
     run_config.training.generation_concurrency = per_update
         .saturating_mul(group_size)
         .min(run_config.training.n_batch as usize)
         .min(256) as u32;
-    if run_config.training.n_batch < group_size as u32 {
-        run_config.training.n_batch = group_size as u32;
+    if run_config.training.n_batch < group_size_u32 {
+        run_config.training.n_batch = group_size_u32;
     }
     Ok(())
 }
