@@ -138,12 +138,26 @@ impl Journal {
 /// reader could have seen anyway. Everything before it is intact by construction,
 /// which is exactly the guarantee a replay needs.
 pub fn read_events(dir: &Path, since: u64) -> Vec<dto::RunEvent> {
+    let mut events = Vec::new();
+    read_events_while(dir, since, &mut |event| {
+        events.push(event);
+        true
+    });
+    events
+}
+
+/// Reads one run's events back, oldest first, handing each one after `since`
+/// to `keep` and stopping at the first `false`.
+///
+/// What a paginated reader needs: a page of metrics stops the read as soon as
+/// it is full, so a long history is scanned only as far as the page reaches
+/// and never materialized whole in memory.
+pub fn read_events_while(dir: &Path, since: u64, keep: &mut dyn FnMut(dto::RunEvent) -> bool) {
     let Ok(file) = File::open(dir.join("events.jsonl")) else {
-        return Vec::new();
+        return;
     };
     let mut reader = BufReader::new(file);
     let mut line = String::new();
-    let mut events = Vec::new();
     loop {
         line.clear();
         match reader.read_line(&mut line) {
@@ -151,13 +165,13 @@ pub fn read_events(dir: &Path, since: u64) -> Vec<dto::RunEvent> {
             Ok(_) => {
                 if let Ok(event) = serde_json::from_str::<dto::RunEvent>(&line)
                     && event.seq > since
+                    && !keep(event)
                 {
-                    events.push(event);
+                    break;
                 }
             }
         }
     }
-    events
 }
 
 /// Reads back every run in the state directory, newest first.

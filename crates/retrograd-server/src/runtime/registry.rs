@@ -398,23 +398,44 @@ impl RunHandle {
     /// restored from disk has only the second path, which is the whole reason
     /// the directory is kept beside the journal.
     pub fn replay(&self, since: u64) -> Vec<Arc<dto::RunEvent>> {
-        {
+        let mut events = Vec::new();
+        self.replay_while(since, &mut |event| {
+            events.push(event);
+            true
+        });
+        events
+    }
+
+    /// Every event after `since`, oldest first, one at a time, stopping at the
+    /// first `false` `keep` answers.
+    ///
+    /// What a paginated reader needs: the disk path hands events over as they
+    /// are read, so a page that fills up stops the read where it stands
+    /// instead of materializing a whole history in memory. The ring path is
+    /// bounded by [`EVENT_RING`] already; its matches are copied out before
+    /// `keep` runs, so no lock is held across the callback.
+    pub fn replay_while(&self, since: u64, keep: &mut dyn FnMut(Arc<dto::RunEvent>) -> bool) {
+        let from_ring = {
             let ring = self.ring.read().recover();
             let covers = ring
                 .front()
                 .is_some_and(|oldest| oldest.seq <= since.saturating_add(1));
-            if covers {
-                return ring
-                    .iter()
+            covers.then(|| {
+                ring.iter()
                     .filter(|event| event.seq > since)
                     .cloned()
-                    .collect();
+                    .collect::<Vec<_>>()
+            })
+        };
+        if let Some(events) = from_ring {
+            for event in events {
+                if !keep(event) {
+                    return;
+                }
             }
+            return;
         }
-        journal::read_events(&self.dir, since)
-            .into_iter()
-            .map(Arc::new)
-            .collect()
+        journal::read_events_while(&self.dir, since, &mut |event| keep(Arc::new(event)));
     }
 
     /// The seq the next event will carry minus one: what a client that has seen

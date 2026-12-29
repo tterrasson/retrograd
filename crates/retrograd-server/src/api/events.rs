@@ -190,12 +190,10 @@ pub async fn metrics(
     // Starts at what the client already has, so an empty page moves nothing and
     // a truncated one resumes exactly where it stopped.
     let mut next_since = since;
-    for event in handle.replay(since) {
-        // Never advance past an event that was not part of this snapshot.
-        // Reading last_seq after the replay can skip a concurrent metric.
-        if samples.len() == limit {
-            break;
-        }
+    // Read incrementally: a full page stops the read where it stands, so a
+    // long history is scanned only as far as the page reaches and never
+    // materialized whole in memory.
+    handle.replay_while(since, &mut |event| {
         next_since = event.seq;
         let dto::RunEventPayload::Metrics {
             iteration,
@@ -203,7 +201,7 @@ pub async fn metrics(
             values,
         } = &event.payload
         else {
-            continue;
+            return true;
         };
         let values = match &wanted {
             Some(names) => values
@@ -220,7 +218,8 @@ pub async fn metrics(
             global_step: *global_step,
             values,
         });
-    }
+        samples.len() < limit
+    });
     Ok(Json(dto::MetricsPage {
         metrics: samples,
         next_since,
