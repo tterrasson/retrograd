@@ -432,35 +432,48 @@ pub(crate) fn step_with(
         .max()
         .unwrap_or(0);
     out.ensure(rows.len(), stride)?;
-    // One handle per distinct grammar text, and one staged id/value pair per
-    // row with a logit bias; both live until the call returns.
+    // One handle per distinct grammar text, and the logit-bias pairs of every
+    // row staged flat; both live until the call returns. Rows of one request
+    // share the grammar's Arc, so a pointer comparison settles the common
+    // case without comparing the texts.
     let mut grammars: Vec<(std::sync::Arc<str>, ffi::Grammar)> = Vec::new();
+    let mut bias_count = 0;
     for row in rows {
+        bias_count += row.sampling.logit_bias.len();
         if let Some(gbnf) = &row.sampling.grammar_gbnf
-            && !grammars.iter().any(|(text, _)| text == gbnf)
+            && !grammars
+                .iter()
+                .any(|(text, _)| std::sync::Arc::ptr_eq(text, gbnf) || text == gbnf)
         {
             let handle = ffi::Grammar::from_gbnf(gbnf).map_err(EngineError::Runtime)?;
             grammars.push((gbnf.clone(), handle));
         }
     }
-    let mut bias_staging: Vec<(Vec<i32>, Vec<f32>)> = Vec::with_capacity(rows.len());
+    // Reserve both arrays before taking pointers. Zero capacity allocates nothing.
+    let mut bias_ids = Vec::with_capacity(bias_count);
+    let mut bias_values = Vec::with_capacity(bias_count);
     for row in rows {
-        let mut ids = Vec::with_capacity(row.sampling.logit_bias.len());
-        let mut values = Vec::with_capacity(row.sampling.logit_bias.len());
         for &(id, value) in &row.sampling.logit_bias {
-            ids.push(id);
-            values.push(value);
+            bias_ids.push(id);
+            bias_values.push(value);
         }
-        bias_staging.push((ids, values));
     }
+    let mut bias_cursor = 0_usize;
     for (index, row) in rows.iter().enumerate() {
         let grammar = row
             .sampling
             .grammar_gbnf
             .as_ref()
-            .and_then(|gbnf| grammars.iter().find(|(text, _)| text == gbnf))
+            .and_then(|gbnf| {
+                grammars
+                    .iter()
+                    .find(|(text, _)| std::sync::Arc::ptr_eq(text, gbnf) || text == gbnf)
+            })
             .map_or(std::ptr::null(), |(_, handle)| handle.as_ptr().cast_const());
-        let (ids, values) = &bias_staging[index];
+        let n_bias = row.sampling.logit_bias.len();
+        let ids = &bias_ids[bias_cursor..bias_cursor + n_bias];
+        let values = &bias_values[bias_cursor..bias_cursor + n_bias];
+        bias_cursor += n_bias;
         let ffi_row = row.to_ffi_v2(grammar, ids.as_ptr(), values.as_ptr())?;
         if ffi_row.request >= 0
             && out.ffi_rows[..index]
