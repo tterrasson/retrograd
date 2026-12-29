@@ -96,7 +96,7 @@ pub(crate) fn utc_now() -> String {
 }
 
 fn format_utc(seconds: u64, millis: u32) -> String {
-    // Below 2^47 for any u64 input, so the day count fits an i64.
+    // u64::MAX / 86_400 is below 2^48, so the day count fits an i64.
     let (year, month, day) = civil_from_days((seconds / 86_400) as i64);
     let rem = seconds % 86_400;
     format!(

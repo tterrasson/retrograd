@@ -124,12 +124,14 @@ impl Active {
 
     fn write(&mut self, batch: ObserveBatch) -> io::Result<()> {
         let mut records = Vec::new();
-        let mut new_prompts = Vec::new();
+        let mut new_prompts = HashSet::new();
         match batch {
             ObserveBatch::Rollouts(batch) => {
                 for prompt in &batch.prompts {
-                    if !self.prompts.contains(&prompt.key) && !new_prompts.contains(&prompt.key) {
-                        new_prompts.push(prompt.key.clone());
+                    // `insert` also answers "already queued in this batch", so
+                    // the duplicate check stays O(1) per prompt.
+                    if !self.prompts.contains(&prompt.key) && new_prompts.insert(prompt.key.clone())
+                    {
                         records.push(("prompt", body(prompt)?));
                     }
                 }
@@ -158,21 +160,17 @@ impl Active {
         let time = record::utc_now();
         let batch_id = self.next_batch_id;
         let batch_len = records.len();
-        let lines = records
-            .into_iter()
-            .enumerate()
-            .map(|(index, (kind, body))| {
-                record::line(
-                    kind,
-                    body,
-                    self.segment,
-                    &time,
-                    (batch_id, index, batch_len),
-                    self.max_text_chars,
-                )
-            })
-            .collect::<Vec<_>>();
-        for line in &lines {
+        // Serialized and written one record at a time: collecting every line
+        // first would hold the whole batch's text in memory a second time.
+        for (index, (kind, body)) in records.into_iter().enumerate() {
+            let line = record::line(
+                kind,
+                body,
+                self.segment,
+                &time,
+                (batch_id, index, batch_len),
+                self.max_text_chars,
+            );
             self.log.write_all(line.as_bytes())?;
             self.log.write_all(b"\n")?;
         }
@@ -218,7 +216,10 @@ fn recover(bytes: &[u8]) -> Result<Recovered, Corruption> {
         file_len: bytes.len() as u64,
         ..Recovered::default()
     };
-    let mut open: Option<(Header, Vec<String>)> = None;
+    // Only the line count of the open batch is ever read: each text is
+    // validated by the header parse above, and storing it would duplicate
+    // every line of an unfinished batch in memory for nothing.
+    let mut open: Option<(Header, usize)> = None;
     let mut offset = 0;
     let mut line_number = 0;
     while let Some(end) = bytes[offset..].iter().position(|&byte| byte == b'\n') {
@@ -234,25 +235,25 @@ fn recover(bytes: &[u8]) -> Result<Recovered, Corruption> {
                 version: header.v,
             });
         }
-        let lines = match &mut open {
+        let seen = match &mut open {
             None if header.batch_index == 0
                 && header.batch_len > 0
                 && recovered.max_batch_id.is_none_or(|id| header.batch_id > id) =>
             {
-                &mut open.insert((header, Vec::new())).1
+                &mut open.insert((header, 0)).1
             }
-            Some((first, lines))
+            Some((first, seen))
                 if header.batch_id == first.batch_id
                     && header.batch_len == first.batch_len
                     && header.segment == first.segment
-                    && header.batch_index == lines.len() =>
+                    && header.batch_index == *seen =>
             {
-                lines
+                seen
             }
             _ => return Err(Corruption::Sequence(line_number)),
         };
-        lines.push(text.to_string());
-        if lines.len() == header.batch_len {
+        *seen += 1;
+        if *seen == header.batch_len {
             let (first, _) = open.take().expect("the batch was just filled");
             recovered.batches += 1;
             recovered.max_segment = recovered.max_segment.max(Some(first.segment));
