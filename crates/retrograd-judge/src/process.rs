@@ -6,7 +6,7 @@
 //! following call.
 //!
 //! Two lifetimes for the process that speaks it, chosen by
-//! [`RewardMode`](retrograd_core::RewardMode):
+//! [`RewardMode`]:
 //! [`Persistent`](retrograd_core::RewardMode::Persistent) keeps a single worker
 //! alive for the whole loop after a version handshake,
 //! [`OneShot`](retrograd_core::RewardMode::OneShot) spawns one per batch and
