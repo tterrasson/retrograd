@@ -396,7 +396,7 @@ pub(crate) fn run_supervised_epochs(
         {
             let evaluate = evaluate
                 .as_mut()
-                .expect("an evaluation schedule has an evaluator");
+                .ok_or_else(|| Error::config("scheduled evaluation requires an evaluator"))?;
             let evaluation = evaluate(trainer)?;
             let loss = evaluation.loss;
             event.metrics.eval_loss = loss as f32;
@@ -713,10 +713,7 @@ fn run_distill_offline(
     let steps_per_epoch = prepared.batch.n_rows as u64 * steps_per_row(config);
     let epochs = offline.epochs;
     let training_config = config.training.clone();
-    // No evaluation dataset: the forward-pass loss of an SFT evaluation is
-    // against one-hot targets, which is not the quantity this run optimizes.
-    // `bench` on the same document is what reads the divergence to the teacher,
-    // and it needs the teacher a training run deliberately does not hold.
+    // execute_controlled rejects scheduled evaluation for offline runs.
     run_supervised_epochs(
         trainer,
         ctx,

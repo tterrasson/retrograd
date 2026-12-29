@@ -111,6 +111,17 @@ pub fn execute_controlled(
 ) -> Result<RunOutcome> {
     let span = tracing::info_span!(target: "retrograd::run", "run");
     let _entered = span.enter();
+    // Keep the document usable by bench, but reject an unsupported training
+    // schedule before opening the model or creating any run outputs.
+    if config.evaluation.is_some()
+        && let Algorithm::Distill(distill) = &config.algorithm
+        && distill.mode.offline().is_some()
+    {
+        return Err(Error::config(
+            "[evaluation] is unsupported for distill.mode = 'topk_offline'. \
+             Use `bench` to measure divergence from the teacher.",
+        ));
+    }
     let verbose = config.training.verbose;
     let started = Instant::now();
     let mut tracker = MemoryTracker::new();
@@ -422,6 +433,39 @@ mod tests_support {
             .expect("create the scratch directory");
         let path = dir.path().to_path_buf();
         (dir, path)
+    }
+
+    #[test]
+    fn offline_distillation_refuses_evaluation_before_model_load() {
+        let (_tmp, root) = temp_path("offline-evaluation");
+        let path = root.join("run.toml");
+        fs::write(
+            &path,
+            r#"
+[run]
+algorithm = "distill"
+[model]
+path = "missing.gguf"
+[output]
+path = "out.gguf"
+[lora]
+[distill]
+mode = "topk_offline"
+teacher_path = "teacher.gguf"
+data = "corpus.jsonl"
+sidecar = "corpus.topk"
+[evaluation]
+data = "eval.jsonl"
+every_iterations = 1
+"#,
+        )
+        .unwrap();
+        let config = retrograd_config::load(path).unwrap();
+        let error = super::execute(&config, &mut super::SilentObserver)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("[evaluation]"), "{error}");
+        assert!(error.to_string().contains("topk_offline"), "{error}");
     }
 
     pub fn write_sft_config(root: &Path) -> PathBuf {
