@@ -496,11 +496,9 @@ impl TransferRates {
     /// Seconds a round trip of `bytes` would take at the pinned rates: one copy
     /// out and one back, which is what an offloaded checkpoint costs.
     pub fn round_trip_seconds(&self, bytes: u64) -> Option<f64> {
-        (self.pinned_h2d_bytes_per_second > 0.0 && self.pinned_d2h_bytes_per_second > 0.0).then(
-            || {
-                bytes as f64 / self.pinned_h2d_bytes_per_second
-                    + bytes as f64 / self.pinned_d2h_bytes_per_second
-            },
+        (self.pinned_h2d_bytes_per_second > 0.0 && self.pinned_d2h_bytes_per_second > 0.0).then_some(
+            bytes as f64 / self.pinned_h2d_bytes_per_second
+                + bytes as f64 / self.pinned_d2h_bytes_per_second,
         )
     }
 }

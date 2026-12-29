@@ -137,7 +137,7 @@ impl DistillBench {
     /// Share of compared positions where the student and the teacher would emit
     /// the same token. `None` when nothing was compared.
     pub fn top1_agreement(&self) -> Option<f32> {
-        (self.top1_positions > 0).then(|| self.top1_agreed as f32 / self.top1_positions as f32)
+        (self.top1_positions > 0).then_some(self.top1_agreed as f32 / self.top1_positions as f32)
     }
 
     /// Teacher-forced perplexity of the student on the reference answers.

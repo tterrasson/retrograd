@@ -110,7 +110,7 @@ impl DutyCycleStats {
     /// would read as "throttled to nothing".
     pub fn observed(&self) -> Option<f64> {
         let total = self.compute_seconds + self.idle_seconds;
-        (total > 0.0).then(|| self.compute_seconds / total)
+        (total > 0.0).then_some(self.compute_seconds / total)
     }
 
     /// Compute over the whole trainer wall clock. This is the number an
@@ -121,7 +121,7 @@ impl DutyCycleStats {
     /// cycle will free the compute its operator hoped to release.
     pub fn wall_share(&self) -> Option<f64> {
         (self.compute_seconds > 0.0 && self.wall_seconds > 0.0)
-            .then(|| self.compute_seconds / self.wall_seconds)
+            .then_some(self.compute_seconds / self.wall_seconds)
     }
 }
 

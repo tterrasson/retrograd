@@ -232,14 +232,14 @@ impl MemoryReport {
     /// safe direction for a trigger that opens work.
     pub fn checkpoint_share_of_device_peak(&self) -> Option<f64> {
         (self.has_checkpoint_profile() && self.device_peak_used_bytes > 0)
-            .then(|| self.checkpoint_retained_bytes as f64 / self.device_peak_used_bytes as f64)
+            .then_some(self.checkpoint_retained_bytes as f64 / self.device_peak_used_bytes as f64)
     }
 
     /// Mean checkpoint lifetime as a fraction of the backward graph, in node
     /// positions. `None` without a profile. See `checkpoint_graph_nodes` for why
     /// this is not a duration.
     pub fn checkpoint_mean_span_fraction(&self) -> Option<f64> {
-        (self.has_checkpoint_profile() && self.checkpoint_graph_nodes > 0).then(|| {
+        (self.has_checkpoint_profile() && self.checkpoint_graph_nodes > 0).then_some({
             self.checkpoint_total_span_nodes as f64
                 / (self.checkpoint_count as f64 * self.checkpoint_graph_nodes as f64)
         })

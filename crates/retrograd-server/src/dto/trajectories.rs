@@ -76,7 +76,7 @@ impl From<retrograd_observe::reader::UpdateEntry> for UpdateSummary {
         let texts = entry.texts();
         // Counts of at most a few thousand rollouts: exact in f32.
         let trained_fraction =
-            (entry.rollouts > 0).then(|| entry.trained as f32 / entry.rollouts as f32);
+            (entry.rollouts > 0).then_some(entry.trained as f32 / entry.rollouts as f32);
         Self {
             update: entry.update,
             segment: entry.segment,

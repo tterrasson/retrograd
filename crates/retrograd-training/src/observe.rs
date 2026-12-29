@@ -155,7 +155,7 @@ pub(crate) fn ppo_rollouts(slots: PpoSlots<'_>) -> Vec<ObservedRollout> {
                 reward_raw: Some(slots.rewards[index]),
                 judge_term: None,
                 judge_verdict: None,
-                advantage: (!tokens.is_empty()).then(|| (sum / tokens.len() as f64) as f32),
+                advantage: (!tokens.is_empty()).then_some((sum / tokens.len() as f64) as f32),
                 advantage_min: spread.then_some(low),
                 advantage_max: spread.then_some(high),
                 eligible: Some(true),
