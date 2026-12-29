@@ -183,10 +183,9 @@ impl<'g> Plan<'g> {
         // them, then one per scratch. The index of each is what a pass's
         // descriptor set is built from.
         let mut buffers = Vec::with_capacity(args.len() + self.plan.scratch.len());
-        let mut names: Vec<String> = Vec::new();
         let mut sizes: Vec<usize> = Vec::new();
-        for a in args {
-            if names.iter().any(|name| name == a.name)
+        for (i, a) in args.iter().enumerate() {
+            if args[..i].iter().any(|other| other.name == a.name)
                 || self
                     .plan
                     .scratch
@@ -202,7 +201,6 @@ impl<'g> Plan<'g> {
             if let Arg::In(data) = &a.arg {
                 buffer.write(data)?;
             }
-            names.push(a.name.to_string());
             sizes.push(a.arg.len());
             buffers.push(buffer);
         }
@@ -218,7 +216,6 @@ impl<'g> Plan<'g> {
                     })
                 })?;
             scratch_index.push(buffers.len());
-            names.push(s.name.clone());
             sizes.push(bytes);
             buffers.push(Buffer::new(self.gpu, bytes)?);
         }
@@ -239,9 +236,10 @@ impl<'g> Plan<'g> {
             let mut indices = Vec::with_capacity(pass.bindings.len());
             for (b, m) in pass.bindings.iter().zip(manifest.bindings.iter()) {
                 let index = match &b.source {
-                    Source::Arg(name) => names
+                    // Scratch slots must never be used to index the caller’s args.
+                    Source::Arg(name) => args
                         .iter()
-                        .position(|n| n == name)
+                        .position(|a| a.name == name)
                         .ok_or_else(|| RuntimeError::MissingValue { name: name.clone() })?,
                     Source::Scratch(name) => {
                         let s = self
@@ -494,6 +492,9 @@ impl PlanSession<'_> {
                 .command_buffer_count(1);
             let cmd = unsafe { dev.allocate_command_buffers(&alloc) }
                 .map_err(vk_err("vkAllocateCommandBuffers"))?[0];
+            // Freed on any early return below; disarmed once the submission
+            // outcome decides between cleanup and intentional retention.
+            let pending = PendingCmd::new(dev, gpu.command_pool, cmd);
             let begin = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
             let barrier = [vk::MemoryBarrier::default()
@@ -563,11 +564,10 @@ impl PlanSession<'_> {
                     ),
                 },
             };
-            if !in_flight {
-                unsafe {
-                    dev.destroy_fence(fence, None);
-                    dev.free_command_buffers(gpu.command_pool, &cmds);
-                }
+            if in_flight {
+                pending.disarm();
+            } else {
+                unsafe { dev.destroy_fence(fence, None) };
             }
             result.map_err(|error| DispatchError { error, in_flight })
         };

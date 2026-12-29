@@ -31,5 +31,5 @@ pub use session::Session;
 pub(crate) use crate::manifest::BoundArg;
 pub(crate) use buffers::Buffer;
 pub(crate) use instance::vk_err;
-pub(crate) use pipeline::PartialPipeline;
+pub(crate) use pipeline::{PartialPipeline, PendingCmd};
 pub(crate) use session::{DISPATCH_TIMEOUT_NS, DispatchError};

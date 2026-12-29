@@ -90,7 +90,12 @@ pub trait ManifestReader: Sized {
             // An empty axis addresses nothing: `saturating_sub` avoids counting
             // one extra unit *and* overflowing.
             let units = if d == 0 { n.div_ceil(per_unit) } else { n };
-            need += units.saturating_sub(1) * stride;
+            // Saturating, not wrapping: extents and strides are caller-supplied
+            // u32s, and four dimensions of them multiply past usize. A wrapped
+            // sum would read as a small bound, pass the `BufferTooSmall` check
+            // and let the shader address out of range - saturation keeps the
+            // bound honest (huge) and the refusal typed.
+            need = need.saturating_add(units.saturating_sub(1).saturating_mul(stride));
         }
         Ok(Some(need))
     }
@@ -632,6 +637,20 @@ mod tests {
         assert_eq!(x, Some((stride * n_row) as usize), "4 rows of 4 blocks");
         let y = m.required_bytes(&m.bindings[1], &v).unwrap();
         assert_eq!(y, Some(4 * n_row as usize));
+    }
+
+    #[test]
+    fn oversized_strided_views_saturate_instead_of_wrapping() {
+        let m = Manifest::from_json(SUM_ROWS).unwrap();
+        let mut v = Values::new();
+        v.u32("n_row", u32::MAX)
+            .u32("n_col", u32::MAX)
+            .u32("x_nb0", u32::MAX)
+            .u32("x_nb1", u32::MAX);
+        assert_eq!(
+            m.required_bytes(&m.bindings[0], &v).unwrap(),
+            Some(usize::MAX)
+        );
     }
 
     /// A padded row is not contiguous: the bound follows declared strides, not

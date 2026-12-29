@@ -125,6 +125,12 @@ fn the_plan_computes_the_scan_it_replaces() {
         Plan::build(&gpu, wrong_artifact, &refs),
         Err(rir_runtime::RuntimeError::BadManifest(_))
     ));
+    // A pass binding that names a *scratch* as its `Arg` source: `DispatchPlan::check`
+    // does not examine `Arg` sources, so the plan builds, and the refusal is
+    // `prepare`'s own - a typed error, not an index past the caller's arguments.
+    let mut scratch_named_arg = valid_plan.clone();
+    scratch_named_arg.passes[0].bindings[0].source =
+        rir_core::plan::Source::Arg("part".to_string());
     let plan = Plan::build(&gpu, valid_plan, &refs).expect("building the plan");
 
     let x = row();
@@ -147,6 +153,13 @@ fn the_plan_computes_the_scan_it_replaces() {
     assert!(matches!(
         plan.prepare(&wrong_args, &axes),
         Err(rir_runtime::RuntimeError::AccessMismatch { .. })
+    ));
+
+    let scratch_plan = Plan::build(&gpu, scratch_named_arg, &refs).expect("building the plan");
+    let scratch_args = vec![PlanArg::input("x", &x), PlanArg::output("y", &mut y)];
+    assert!(matches!(
+        scratch_plan.prepare(&scratch_args, &axes),
+        Err(rir_runtime::RuntimeError::MissingValue { .. })
     ));
 
     let mut args = vec![PlanArg::input("x", &x), PlanArg::output("y", &mut y)];

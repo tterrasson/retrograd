@@ -46,6 +46,35 @@ impl Drop for PartialPipeline<'_> {
     }
 }
 
+/// A command buffer allocated but not yet submitted. `dispatch` and `record`
+/// can fail between the allocation and the submission (`vkBeginCommandBuffer`,
+/// `vkEndCommandBuffer`, `vkCreateFence`): without this guard those early
+/// returns leaked the buffer. Same role as `PartialPipeline` for the objects
+/// of `build` - disarmed only when
+/// an in-flight dispatch must keep it alive.
+pub(crate) struct PendingCmd<'d> {
+    dev: &'d ash::Device,
+    pool: vk::CommandPool,
+    cmd: vk::CommandBuffer,
+}
+
+impl<'d> PendingCmd<'d> {
+    pub(crate) fn new(dev: &'d ash::Device, pool: vk::CommandPool, cmd: vk::CommandBuffer) -> Self {
+        PendingCmd { dev, pool, cmd }
+    }
+
+    /// The dispatch is still in flight and must retain the buffer.
+    pub(crate) fn disarm(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for PendingCmd<'_> {
+    fn drop(&mut self) {
+        unsafe { self.dev.free_command_buffers(self.pool, &[self.cmd]) };
+    }
+}
+
 /// A kernel pipeline, reusable across `run` calls.
 pub struct Pipeline<'g> {
     pub(crate) gpu: &'g Gpu,
@@ -186,6 +215,9 @@ impl Pipeline<'_> {
                 .command_buffer_count(1);
             let cmd = unsafe { dev.allocate_command_buffers(&alloc) }
                 .map_err(vk_err("vkAllocateCommandBuffers"))?[0];
+            // Freed on any early return below; disarmed once the submission
+            // outcome decides between cleanup and intentional retention.
+            let pending = PendingCmd::new(dev, self.gpu.command_pool, cmd);
 
             let begin = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
@@ -256,11 +288,10 @@ impl Pipeline<'_> {
                     }
                 };
 
-            if !in_flight {
-                unsafe {
-                    dev.destroy_fence(fence, None);
-                    dev.free_command_buffers(self.gpu.command_pool, &cmds);
-                }
+            if in_flight {
+                pending.disarm();
+            } else {
+                unsafe { dev.destroy_fence(fence, None) };
             }
             result.map_err(|error| DispatchError { error, in_flight })
         };
