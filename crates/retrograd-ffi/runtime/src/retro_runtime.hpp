@@ -554,6 +554,13 @@ int render_string_out(
         size_t * out_n_bytes,
         const char * render_error,
         Render && render) {
+    // Checked here rather than only at each entry point, the way
+    // copy_string_out does: a caller that forgets the check gets a clean
+    // refusal instead of a write through a null pointer.
+    if (!out_n_bytes) {
+        set_error("out_n_bytes is required");
+        return -1;
+    }
     char * destination = buffer && n_buffer > 0 ? buffer : nullptr;
     const int32_t capacity = destination
             ? static_cast<int32_t>(std::min<size_t>(n_buffer - 1, INT32_MAX))

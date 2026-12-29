@@ -2,6 +2,12 @@ use super::*;
 use std::ffi::{CStr, c_char, c_double, c_float, c_int, c_void};
 use std::mem::size_of;
 
+/// Check each concrete layout against the width of the ABI field at compile time.
+const fn abi_size<T>() -> u32 {
+    assert!(size_of::<T>() <= u32::MAX as usize);
+    size_of::<T>() as u32
+}
+
 /// Commit of the vendored `llama.cpp` fork this crate was built against, set
 /// by `build.rs` (`cargo:rustc-env=RETRO_LLAMA_CPP_COMMIT`).
 pub const LLAMA_CPP_COMMIT: &str = env!("RETRO_LLAMA_CPP_COMMIT");
@@ -104,7 +110,7 @@ pub struct RetroKernelRunInfo {
 impl Default for RetroKernelRunInfo {
     fn default() -> Self {
         Self {
-            struct_size: std::mem::size_of::<Self>() as u32,
+            struct_size: const { abi_size::<Self>() },
             requested_impl: RETRO_KERNEL_IMPL_AUTO,
             executed_impl: RETRO_KERNEL_IMPL_NATIVE,
             reject_reason: 0,
@@ -180,7 +186,7 @@ pub struct RetroGefenProbe {
 impl Default for RetroGefenProbe {
     fn default() -> Self {
         Self {
-            struct_size: std::mem::size_of::<Self>() as u32,
+            struct_size: const { abi_size::<Self>() },
             use_gpu: 0,
             variant: RETRO_GEFEN_SHARED_V,
             block_size: 0,
@@ -224,7 +230,7 @@ pub struct RetroRirCounters {
 impl Default for RetroRirCounters {
     fn default() -> Self {
         Self {
-            struct_size: std::mem::size_of::<Self>() as u32,
+            struct_size: const { abi_size::<Self>() },
             mode: 0,
             ops_seen: 0,
             rir_eligible: 0,
@@ -253,7 +259,7 @@ pub struct RetroRuntimeConfig {
 impl Default for RetroRuntimeConfig {
     fn default() -> Self {
         Self {
-            struct_size: std::mem::size_of::<Self>() as u32,
+            struct_size: const { abi_size::<Self>() },
             // `off`: RIR stays opt-in, so a caller that does not ask for it
             // cannot get it by upgrading.
             rir_mode: 0,
@@ -391,7 +397,7 @@ pub struct RetroPreflightSummary {
 impl Default for RetroPreflightSummary {
     fn default() -> Self {
         Self {
-            struct_size: std::mem::size_of::<Self>() as u32,
+            struct_size: const { abi_size::<Self>() },
             missing_gradient_rules: 0,
             active_device_fallback_nodes: 0,
             graph_fingerprint: [0; PREFLIGHT_FINGERPRINT_MAX],
@@ -402,7 +408,7 @@ impl Default for RetroPreflightSummary {
 impl Default for RetroModelCapabilities {
     fn default() -> Self {
         Self {
-            struct_size: std::mem::size_of::<Self>() as u32,
+            struct_size: const { abi_size::<Self>() },
             shared_prefix_packed_training: false,
             fused_sparse_cross_entropy: false,
             differentiable_flash_attention: false,
@@ -1137,8 +1143,7 @@ pub struct RetroEngineConfig {
 impl Default for RetroEngineConfig {
     fn default() -> Self {
         Self {
-            // The ABI layout is checked in contract_tests below.
-            struct_size: size_of::<Self>() as u32,
+            struct_size: const { abi_size::<Self>() },
             n_ctx: 4096,
             n_seq_max: 8,
             n_batch: 512,
