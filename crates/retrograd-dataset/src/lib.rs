@@ -35,7 +35,7 @@ pub use tool_conversation::{ToolConversationRenderer, ToolRenderError, ToolStrea
 
 // Helpers the sibling modules of this crate share: `preference` reuses the
 // JSONL line machinery and the label spans.
-pub(crate) use jsonl::{dataset_error, implausible_alternation, read_text, validate_lines};
+pub(crate) use jsonl::{dataset_error, implausible_alternation, validate_lines};
 pub(crate) use prepare::assistant_label_spans;
 // Driven directly by the tests of this crate and of `tool_conversation`.
 #[cfg(test)]

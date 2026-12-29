@@ -60,24 +60,21 @@ pub fn measured_lengths(
         DataFormat::ChatJsonl => {
             let path = path.as_ref();
             let mut tools = ToolConversationRenderer::new(trainer);
-            read_chat_jsonl(path)?
-                .iter()
-                .map(|record| {
-                    let length = match record.example.is_tool_record() {
-                        true => tools
-                            .stream(&record.example)
-                            .map_err(|error| dataset_error(path, record.line, error))?
-                            .tokens
-                            .len(),
-                        false => {
-                            let messages = record.example.as_pairs();
-                            let full = trainer.format_chat(&messages, false)?;
-                            trainer.tokenize_text(&full)?.len()
-                        }
-                    };
-                    Ok(length.min(u32::MAX as usize) as u32)
-                })
-                .collect()
+            crate::jsonl::map_chat_jsonl(path, |record| {
+                let length = match record.example.is_tool_record() {
+                    true => tools
+                        .stream(&record.example)
+                        .map_err(|error| dataset_error(path, record.line, error))?
+                        .tokens
+                        .len(),
+                    false => {
+                        let messages = record.example.as_pairs();
+                        let full = trainer.format_chat(&messages, false)?;
+                        trainer.tokenize_text(&full)?.len()
+                    }
+                };
+                Ok(length.min(u32::MAX as usize) as u32)
+            })
         }
     }
 }

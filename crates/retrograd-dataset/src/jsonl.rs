@@ -173,21 +173,30 @@ pub(crate) fn validate_lines(
     path: &Path,
     mut check: impl FnMut(usize, &str) -> Option<RecordError>,
 ) -> Result<Validation> {
+    let mut validation = Validation::default();
+    for_each_line(path, |number, record| {
+        if let Some(problem) = check(number, record) {
+            validation.total += 1;
+            if validation.errors.len() < MAX_COLLECTED_RECORD_ERRORS {
+                validation.errors.push(problem);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(validation)
+}
+
+/// Reuse one buffer, with the same CRLF and final-line handling as str::lines.
+fn for_each_line(path: &Path, mut visit: impl FnMut(usize, &str) -> Result<()>) -> Result<()> {
     let mut reader = BufReader::new(fs::File::open(path)?);
     let mut line = String::new();
-    let mut validation = Validation::default();
     let mut lines = 0usize;
     while reader.read_line(&mut line)? != 0 {
         lines += 1;
         let record = line.strip_suffix('\n').map_or(line.as_str(), |record| {
             record.strip_suffix('\r').unwrap_or(record)
         });
-        if let Some(problem) = check(lines, record) {
-            validation.total += 1;
-            if validation.errors.len() < MAX_COLLECTED_RECORD_ERRORS {
-                validation.errors.push(problem);
-            }
-        }
+        visit(lines, record)?;
         line.clear();
     }
     if lines == 0 {
@@ -196,34 +205,43 @@ pub(crate) fn validate_lines(
             path.display()
         )));
     }
-    Ok(validation)
+    Ok(())
+}
+
+pub(crate) fn map_lines<T>(
+    path: &Path,
+    mut map: impl FnMut(usize, &str) -> Result<T>,
+) -> Result<Vec<T>> {
+    let mut records = Vec::new();
+    for_each_line(path, |number, line| {
+        records.push(map(number, line)?);
+        Ok(())
+    })?;
+    Ok(records)
 }
 
 /// Every record of a chat-JSONL file, or the *first* problem - collecting them
 /// all is [`validate_chat_jsonl`]'s job; this one has to hand back real records,
 /// so it stops as soon as one line cannot become one.
 pub fn read_chat_jsonl(path: &Path) -> Result<Vec<ChatRecord>> {
-    let source = read_text(path)?;
-    let mut records = Vec::new();
-    for (index, line) in source.lines().enumerate() {
-        let line_number = index + 1;
-        let example = parse_line(line_number, line)
+    map_chat_jsonl(path, Ok)
+}
+
+pub(crate) fn map_chat_jsonl<T>(
+    path: &Path,
+    mut map: impl FnMut(ChatRecord) -> Result<T>,
+) -> Result<Vec<T>> {
+    map_lines(path, |line_number, record| {
+        let example = parse_line(line_number, record)
             .map_err(|error| dataset_error(path, line_number, error.message))?;
         if let Some(error) = semantic_error(line_number, &example) {
             return Err(dataset_error(path, line_number, error.message));
         }
-        records.push(ChatRecord {
+        map(ChatRecord {
             line: line_number,
             example,
-        });
-    }
-    if records.is_empty() {
-        return Err(Error::invalid(format!(
-            "{} contains no JSONL records",
-            path.display()
-        )));
-    }
-    Ok(records)
+        })
+    })
 }
 
 pub(crate) fn dataset_error(path: &Path, line: usize, message: impl std::fmt::Display) -> Error {

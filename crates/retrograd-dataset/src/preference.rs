@@ -17,7 +17,7 @@ use crate::chat_template::TemplateTool;
 use crate::{
     ChatExample, ChatExampleError, ChatMessage, DatasetBackend, RecordError, RecordErrorKind,
     ToolConversationRenderer, Validation, assistant_label_spans, dataset_error,
-    implausible_alternation, read_text, validate_lines,
+    implausible_alternation, validate_lines,
 };
 
 /// One line of a preference file.
@@ -211,23 +211,17 @@ pub fn validate_preference_jsonl(path: &Path) -> Result<Validation> {
 
 /// Every record of a preference file, or the first problem.
 pub fn read_preference_jsonl(path: &Path) -> Result<Vec<PreferenceRecord>> {
-    let source = read_text(path)?;
-    let mut records = Vec::new();
-    for (index, line) in source.lines().enumerate() {
-        let line_number = index + 1;
-        let example = parse_line(line_number, line).map_err(|error| error.at(path))?;
-        records.push(PreferenceRecord {
-            line: line_number,
-            example,
-        });
-    }
-    if records.is_empty() {
-        return Err(Error::invalid(format!(
-            "{} contains no JSONL records",
-            path.display()
-        )));
-    }
-    Ok(records)
+    map_preferences(path, Ok)
+}
+
+fn map_preferences<T>(
+    path: &Path,
+    mut map: impl FnMut(PreferenceRecord) -> Result<T>,
+) -> Result<Vec<T>> {
+    crate::jsonl::map_lines(path, |line, text| {
+        let example = parse_line(line, text).map_err(|error| error.at(path))?;
+        map(PreferenceRecord { line, example })
+    })
 }
 
 /// One response of a prepared pair: the whole sequence, prompt included, and
@@ -426,33 +420,36 @@ pub fn prepare_preference_jsonl(
     n_ctx: usize,
 ) -> Result<Vec<PreparedPair>> {
     let mut preparer = PreferencePreparer::new(backend);
-    read_preference_jsonl(path)?
-        .iter()
-        .map(|record| {
-            preparer
-                .prepare(&record.example, n_ctx)
-                .map_err(|error| dataset_error(path, record.line, error))
-        })
-        .collect()
+    map_preferences(path, |record| {
+        preparer
+            .prepare(&record.example, n_ctx)
+            .map_err(|error| dataset_error(path, record.line, error))
+    })
 }
 
 /// The real length of every pair of a preference file: the tokens of both
 /// sequences together, which is what a pair costs inside one optimizer window.
+///
+/// Each pair is prepared, measured and dropped before the next is read, rather
+/// than all of them held at once: the lengths are the only thing kept, so a
+/// large file costs one pair of memory and not the whole dataset's.
 pub fn preference_measured_lengths(
     backend: &impl DatasetBackend,
     path: impl AsRef<Path>,
 ) -> Result<Vec<u32>> {
-    prepare_preference_jsonl(backend, path.as_ref(), usize::MAX)?
-        .iter()
-        .map(|pair| {
-            let length = pair
-                .chosen
-                .tokens
-                .len()
-                .saturating_add(pair.rejected.tokens.len());
-            Ok(length.min(u32::MAX as usize) as u32)
-        })
-        .collect()
+    let path = path.as_ref();
+    let mut preparer = PreferencePreparer::new(backend);
+    map_preferences(path, |record| {
+        let pair = preparer
+            .prepare(&record.example, usize::MAX)
+            .map_err(|error| dataset_error(path, record.line, error))?;
+        let length = pair
+            .chosen
+            .tokens
+            .len()
+            .saturating_add(pair.rejected.tokens.len());
+        Ok(length.min(u32::MAX as usize) as u32)
+    })
 }
 
 #[cfg(test)]

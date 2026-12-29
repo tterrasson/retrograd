@@ -6,6 +6,7 @@ use std::path::Path;
 use retrograd_core::{Error, Result};
 
 use super::*;
+use crate::jsonl::read_text;
 
 struct FakeBackend;
 
