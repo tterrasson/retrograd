@@ -1,22 +1,35 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
 import { mdiCheck, mdiContentCopy } from '@mdi/js'
 
-const props = withDefaults(defineProps<{ text: string; label?: string; size?: string }>(), {
-  label: 'Copy',
-  size: 'small',
-})
+const props = withDefaults(
+  defineProps<{ text: string | (() => string); label?: string; size?: string }>(),
+  {
+    label: 'Copy',
+    size: 'small',
+  },
+)
 const done = ref(false)
+let disposed = false
+let timer: ReturnType<typeof setTimeout> | undefined
 
 async function copy() {
   try {
-    await navigator.clipboard.writeText(props.text)
+    // A getter is read at click time: a long text is not rebuilt on every render.
+    const value = typeof props.text === 'function' ? props.text() : props.text
+    await navigator.clipboard.writeText(value)
+    if (disposed) return
     done.value = true
-    setTimeout(() => (done.value = false), 1500)
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => (done.value = false), 1500)
   } catch {
     done.value = false
   }
 }
+onScopeDispose(() => {
+  disposed = true
+  if (timer) clearTimeout(timer)
+})
 </script>
 
 <template>

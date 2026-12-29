@@ -27,11 +27,12 @@ watch(
   },
 )
 
-const asText = computed(() =>
+// Read at click time by the CopyButton: stringifying every line on each
+// revision would cost a full pass over the journal per frame.
+const asText = () =>
   events.value
     .map((event) => `${new Date(event.at).toISOString()} ${event.type} ${JSON.stringify(event)}`)
-    .join('\n'),
-)
+    .join('\n')
 </script>
 
 <template>
