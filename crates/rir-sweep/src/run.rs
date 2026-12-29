@@ -132,7 +132,7 @@ pub fn sweep(
     for shape in &shape_list {
         let ext = extents_with_contraction(&base_built.lowered, *shape, options.contraction)?;
         let fixture = Fixture::build(&base_built.lowered, &ext)?;
-        let (sample, values) = run_shape(&base_built, &fixture, &ext, options)?;
+        let (sample, values) = run_shape(&base_built, &fixture, &ext, options, true)?;
         kept.push(*shape);
         fixtures.push((fixture, ext));
         reference.push(values);
@@ -194,10 +194,11 @@ fn arbitrate_one(
         // Compilation and a long candidate list can change clock/thermal
         // state. Bracket each candidate with fresh baseline timings; include
         // baseline drift in the noise instead of comparing to a cold sample
-        // from the start of the sweep.
-        let (before, _) = run_shape(baseline, fixture, ext, options)?;
-        let (sample, values) = run_shape(&built, fixture, ext, options)?;
-        let (after, _) = run_shape(baseline, fixture, ext, options)?;
+        // from the start of the sweep. The controls need no read-back: their
+        // output is discarded.
+        let (before, _) = run_shape(baseline, fixture, ext, options, false)?;
+        let (sample, values) = run_shape(&built, fixture, ext, options, true)?;
+        let (after, _) = run_shape(baseline, fixture, ext, options, false)?;
         rows.push(Measured {
             shape,
             base: bracket(before, after),
@@ -271,18 +272,25 @@ fn bracket(before: Sample, after: Sample) -> Sample {
 /// Prepares, dispatches once to obtain the result, then times: one session, one
 /// upload. The dispatch that produces the values is also the first uncounted
 /// run, which is why `time` still warms up afterwards rather than counting it.
+///
+/// `read_back` is false for the bracket controls, which only need the sample:
+/// the read-back is a full device-to-host copy and `values` a clone of the
+/// whole output, both discarded there - pure cost inside the timing loop.
 fn run_shape(
     built: &Built<'_>,
     fixture: &Fixture,
     ext: &[usize],
     options: &Options,
+    read_back: bool,
 ) -> Result<(Sample, Vec<f32>), SweepError> {
     let values = push_values(&built.manifest, &built.lowered, ext, &fixture.nbs())?;
     let mut out = fixture.output(&built.lowered);
     let mut args = fixture.bind(&mut out);
     let session = built.pipeline.prepare(&args, &values)?;
     session.dispatch()?;
-    session.read_outputs(&mut args)?;
+    if read_back {
+        session.read_outputs(&mut args)?;
+    }
     let sample = time(
         &session,
         options.mode,
@@ -291,7 +299,7 @@ fn run_shape(
         options.iters,
     )?;
     drop(args);
-    Ok((sample, out.values()))
+    Ok((sample, if read_back { out.values() } else { Vec::new() }))
 }
 
 /// `[col, row, plane, batch]` for a kernel's axis order.
