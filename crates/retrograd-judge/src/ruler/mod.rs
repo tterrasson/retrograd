@@ -361,6 +361,14 @@ impl RewardBackend for RulerJudge {
     }
 }
 
+/// A transcript range and the summary to splice into it.
+struct CompactionMember {
+    index: usize,
+    range: std::ops::Range<usize>,
+    key: String,
+    cached: Option<String>,
+}
+
 impl RulerCore {
     fn cache_identity(&self) -> String {
         self.cache_identity
@@ -656,53 +664,45 @@ impl RulerCore {
         if !compact::plan_group(config, &sizes) {
             return Ok(());
         }
-        // One entry per member: (trajectory index, range, cache key, cached summary).
-        let mut members: Vec<(usize, std::ops::Range<usize>, String, Option<String>)> = Vec::new();
+        // One entry per member that has a middle to summarise.
+        let identity = self.cache_identity();
+        let mut members: Vec<CompactionMember> = Vec::new();
+        let mut unsent = Vec::new();
+        let mut requests = Vec::new();
         for (index, trajectory) in rendered.trajectories.iter().enumerate() {
             let range = config.middle(trajectory.messages.len());
             if range.is_empty() {
                 continue;
             }
             let prompt = compact::compaction_prompt(config, &trajectory.messages[range.clone()])?;
-            let key = cache_key(&self.cache_identity(), &prompt);
+            let key = cache_key(&identity, &prompt);
             let cached = self.cached_text(&key);
-            members.push((index, range, key, cached));
+            if cached.is_none() {
+                unsent.push(members.len());
+                requests.push(JudgeRequest::structured(
+                    prompt,
+                    compact::compaction_schema(),
+                    "ruler_summary",
+                    Some(0.0),
+                ));
+            }
+            members.push(CompactionMember {
+                index,
+                range,
+                key,
+                cached,
+            });
         }
         // The wave carries only the members without a cached summary; a failed
         // summary is not a failed group: that member keeps its full transcript,
         // which is more context than its siblings rather than less, and the
         // request budget is the only thing that suffers.
-        let unsent: Vec<usize> = members
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, _, _, cached))| cached.is_none())
-            .map(|(position, _)| position)
-            .collect();
-        let requests: Vec<JudgeRequest> = unsent
-            .iter()
-            .map(|&position| {
-                let (index, range, _, _) = &members[position];
-                let prompt = compact::compaction_prompt(
-                    config,
-                    &rendered.trajectories[*index].messages[range.clone()],
-                )
-                .expect("the prompt was built once above for the same range");
-                // A summary is never a verdict: temperature 0, whatever the
-                // judge samples its verdicts at.
-                JudgeRequest::structured(
-                    prompt,
-                    compact::compaction_schema(),
-                    "ruler_summary",
-                    Some(0.0),
-                )
-            })
-            .collect();
         if !requests.is_empty() {
             let results = self.complete_wave(transport, requests, |_, _, content| {
                 compact::parse_compaction(content)
             });
             for (&position, result) in unsent.iter().zip(results) {
-                let (_, _, key, cached) = &mut members[position];
+                let member = &mut members[position];
                 match result {
                     Ok(summary) => {
                         // The budget is advisory for the model and enforced here,
@@ -713,8 +713,8 @@ impl RulerCore {
                             config.target_chars,
                             self.config.context.head_ratio,
                         );
-                        self.store_text(key.clone(), &summary)?;
-                        *cached = Some(summary);
+                        self.store_text(member.key.clone(), &summary)?;
+                        member.cached = Some(summary);
                     }
                     Err(error) => {
                         tracing::warn!("compacting a judge transcript failed: {error}");
@@ -722,15 +722,17 @@ impl RulerCore {
                 }
             }
         }
-        for (index, range, _, summary) in members {
-            let Some(summary) = summary else { continue };
-            let trajectory = &mut rendered.trajectories[index];
+        for member in members {
+            let Some(summary) = member.cached else {
+                continue;
+            };
+            let trajectory = &mut rendered.trajectories[member.index];
             let before = trajectory
                 .messages
                 .iter()
                 .map(|message| message.content.chars().count())
                 .sum::<usize>();
-            compact::splice(&mut trajectory.messages, range, &summary);
+            compact::splice(&mut trajectory.messages, member.range, &summary);
             let after = trajectory
                 .messages
                 .iter()
