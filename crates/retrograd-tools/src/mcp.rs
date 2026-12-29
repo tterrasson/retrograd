@@ -107,26 +107,59 @@ impl McpToolProvider {
 
         let connected = join_all(configs.into_iter().map(|config| async move {
             let outcome = async {
-                let client = connect_client(&config).await?;
-                let remote_tools = client.list_all_tools().await.map_err(|error| {
-                    Error::Tool(format!("list tools for '{}': {error}", config.name))
-                })?;
-                let remote_resources = if client
-                    .peer_info()
-                    .is_some_and(|info| info.capabilities.resources.is_some())
-                {
-                    client.list_all_resources().await.map_err(|error| {
-                        Error::Tool(format!("list resources for '{}': {error}", config.name))
-                    })?
-                } else {
-                    Vec::new()
-                };
-                Ok::<_, Error>((client, remote_tools, remote_resources))
+                let mut client = connect_client(&config).await?;
+                let listed = async {
+                    let remote_tools = client.list_all_tools().await.map_err(|error| {
+                        Error::Tool(format!("list tools for '{}': {error}", config.name))
+                    })?;
+                    let remote_resources = if client
+                        .peer_info()
+                        .is_some_and(|info| info.capabilities.resources.is_some())
+                    {
+                        client.list_all_resources().await.map_err(|error| {
+                            Error::Tool(format!("list resources for '{}': {error}", config.name))
+                        })?
+                    } else {
+                        Vec::new()
+                    };
+                    Ok::<_, Error>((remote_tools, remote_resources))
+                }
+                .await;
+                match listed {
+                    Ok((remote_tools, remote_resources)) => {
+                        Ok((client, remote_tools, remote_resources))
+                    }
+                    Err(error) => {
+                        // A server that connected but cannot be listed is closed
+                        // rather than dropped: dropping a RunningService only
+                        // cancels its task asynchronously, and a stdio server
+                        // would keep running with nothing left to close it.
+                        let _ = client.close_with_timeout(Duration::from_secs(3)).await;
+                        Err(error)
+                    }
+                }
             }
             .await;
             (config, outcome)
         }))
         .await;
+
+        // join_all has already connected the servers after the first failure too.
+        if let Some(failed) = connected
+            .iter()
+            .position(|(config, result)| config.required && result.is_err())
+        {
+            let mut connected = connected;
+            let (_, failure) = connected.swap_remove(failed);
+            join_all(connected.into_iter().filter_map(|(_, result)| {
+                let (mut client, _, _) = result.ok()?;
+                Some(async move {
+                    let _ = client.close_with_timeout(Duration::from_secs(3)).await;
+                })
+            }))
+            .await;
+            return Err(failure.err().expect("required connection failed"));
+        }
 
         let mut servers = Vec::new();
         let mut tools = Vec::new();
@@ -139,14 +172,13 @@ impl McpToolProvider {
                 // An optional server is skipped; a required one fails the run,
                 // because silently training without a tool the config asked for
                 // changes the task.
-                Err(error) if !config.required => {
+                Err(error) => {
                     warnings.push(format!(
                         "optional MCP server '{}' is unavailable and was skipped: {error}",
                         config.name
                     ));
                     continue;
                 }
-                Err(error) => return Err(error),
             };
             let server = servers.len();
             let mut exposed = 0_usize;
@@ -359,8 +391,18 @@ impl ToolProvider for McpToolProvider {
                         is_error: true,
                     });
                 };
-                let mut client = server.client.write().await;
-                *client = new_client;
+                let mut previous = {
+                    let mut client = server.client.write().await;
+                    std::mem::replace(&mut *client, new_client)
+                };
+                // The transport the call failed on is not resumed: dropping a
+                // RunningService only cancels its task asynchronously (rmcp
+                // logs "dropped without explicit close()"), and a stdio server
+                // would keep running - one leaked process per reconnect. Close
+                // it explicitly, outside the lock so concurrent callers are not
+                // held for the grace period.
+                let _ = previous.close_with_timeout(Duration::from_secs(3)).await;
+                let client = server.client.read().await;
                 match tokio::time::timeout(
                     timeout,
                     Self::call_once(&client, &route.remote_name, &call.arguments),
