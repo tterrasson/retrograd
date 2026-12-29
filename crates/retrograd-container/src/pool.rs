@@ -141,6 +141,26 @@ pub struct SandboxPool {
     metrics: Arc<SandboxMetrics>,
 }
 
+/// Counts a pending create against max_live until the pool takes ownership.
+/// A cancelled or failed create must also wake the next waiter.
+struct Creating<'a> {
+    pool: &'a SandboxPool,
+    pending: bool,
+}
+
+impl Drop for Creating<'_> {
+    fn drop(&mut self) {
+        if self.pending {
+            self.pool.state.lock().expect("pool state").live -= 1;
+            self.pool.available.notify_one();
+        }
+    }
+}
+
+fn elapsed_micros(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX)
+}
+
 impl SandboxPool {
     /// Must be called inside a Tokio runtime: the pool spawns the task that does
     /// the slow half of a release.
@@ -208,6 +228,7 @@ impl SandboxPool {
             .ok_or_else(|| Error::Tool("the sandbox pool is gone".into()))?;
         let sandbox = entry.instance.sandbox();
         let mut state = self.state.lock().expect("pool state");
+        let closed = state.closed;
         let token = state.next_token;
         state.next_token += 1;
         let live = state.live;
@@ -220,9 +241,15 @@ impl SandboxPool {
         );
         drop(state);
         self.metrics.record_live(live);
+        let lease = Lease::new(sandbox, owner, token);
+        if closed {
+            // Shutdown raced with creation. Dropping the lease lets the janitor
+            // destroy it while shutdown waits for live to reach zero.
+            return Err(Error::Tool("the sandbox pool is shut down".into()));
+        }
         self.metrics
-            .record_acquire(waited_since.elapsed().as_micros() as u64, reused);
-        Ok(Lease::new(sandbox, owner, token))
+            .record_acquire(elapsed_micros(waited_since), reused);
+        Ok(lease)
     }
 
     /// The slow half of a release: wipe, decide, and only then make the slot
@@ -245,12 +272,23 @@ impl SandboxPool {
                     false
                 }
             };
-        if reusable {
-            self.state.lock().expect("pool state").idle.push(entry);
-        } else {
-            entry.instance.destroy().await;
-            self.state.lock().expect("pool state").live -= 1;
+        // `closed` is re-checked in the same critical section as the push: a
+        // `shutdown` that drained the idle set while `recycle` was in flight
+        // must destroy this instance rather than strand it in an idle set
+        // nobody will ever take again (and that `shutdown` would then wait
+        // out its whole drain timeout for a `live` count that never moves).
+        // The guard's scope ends before the `destroy` await below, which
+        // keeps the janitor task `Send`.
+        {
+            let mut state = self.state.lock().expect("pool state");
+            if reusable && !state.closed {
+                state.idle.push(entry);
+                self.available.notify_one();
+                return;
+            }
         }
+        entry.instance.destroy().await;
+        self.state.lock().expect("pool state").live -= 1;
         self.available.notify_one();
     }
 }
@@ -271,9 +309,11 @@ impl SandboxProvider for SandboxPool {
     async fn acquire(&self) -> Result<Lease> {
         let waiting_since = Instant::now();
         loop {
-            // Registered before the state is inspected, so a release happening
-            // in between is not a lost wake-up.
+            // Register before inspecting state so concurrent notify_one calls
+            // wake distinct waiters instead of coalescing into one permit.
             let available = self.available.notified();
+            tokio::pin!(available);
+            available.as_mut().enable();
             enum Next {
                 Reuse(Entry),
                 Create,
@@ -299,25 +339,21 @@ impl SandboxProvider for SandboxPool {
                 Next::Reuse(entry) => return self.hand_out(entry, waiting_since, true),
                 Next::Create => {
                     let started = Instant::now();
-                    match self.source.create().await {
-                        Ok(instance) => {
-                            self.metrics
-                                .record_create(started.elapsed().as_micros() as u64);
-                            return self.hand_out(
-                                Entry {
-                                    instance,
-                                    leases: 0,
-                                },
-                                waiting_since,
-                                false,
-                            );
-                        }
-                        Err(error) => {
-                            self.state.lock().expect("pool state").live -= 1;
-                            self.available.notify_one();
-                            return Err(error);
-                        }
-                    }
+                    let mut slot = Creating {
+                        pool: self,
+                        pending: true,
+                    };
+                    let instance = self.source.create().await?;
+                    self.metrics.record_create(elapsed_micros(started));
+                    slot.pending = false;
+                    return self.hand_out(
+                        Entry {
+                            instance,
+                            leases: 0,
+                        },
+                        waiting_since,
+                        false,
+                    );
                 }
                 Next::Wait => available.await,
             }
@@ -343,38 +379,33 @@ impl SandboxProvider for SandboxPool {
             }
         } {
             let started = Instant::now();
-            match self.source.create().await {
-                Ok(instance) => {
-                    self.metrics
-                        .record_create(started.elapsed().as_micros() as u64);
-                    let (destroy, live) = {
-                        let mut state = self.state.lock().expect("pool state");
-                        if state.closed {
-                            state.live -= 1;
-                            (true, state.live)
-                        } else {
-                            state.idle.push(Entry {
-                                instance: instance.clone(),
-                                leases: 0,
-                            });
-                            (false, state.live)
-                        }
-                    };
-                    if destroy {
-                        instance.destroy().await;
-                        self.metrics.record_live(live);
-                        self.available.notify_waiters();
-                    } else {
-                        self.metrics.record_live(live);
-                        self.available.notify_one();
-                    }
-                }
+            let mut slot = Creating {
+                pool: self,
+                pending: true,
+            };
+            let instance = match self.source.create().await {
+                Ok(instance) => instance,
                 Err(error) => {
-                    self.state.lock().expect("pool state").live -= 1;
                     tracing::warn!(error = %error, "prewarming a sandbox failed");
                     return Ok(());
                 }
+            };
+            self.metrics.record_create(elapsed_micros(started));
+            {
+                let mut state = self.state.lock().expect("pool state");
+                if !state.closed {
+                    state.idle.push(Entry {
+                        instance,
+                        leases: 0,
+                    });
+                    slot.pending = false;
+                    self.metrics.record_live(state.live);
+                    self.available.notify_one();
+                    continue;
+                }
             }
+            instance.destroy().await;
+            return Ok(());
         }
         Ok(())
     }
@@ -757,6 +788,25 @@ mod tests {
         assert_eq!(source.destroyed.load(Ordering::SeqCst), 2);
         assert_eq!(pool.live(), 0);
         assert!(pool.acquire().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_pending_create_returns_its_slot() {
+        let source = Arc::new(BlockingSource {
+            started: Notify::new(),
+            release: Notify::new(),
+            destroyed: Arc::new(AtomicUsize::new(0)),
+        });
+        let pool = SandboxPool::new(source.clone(), PoolConfig::default());
+        let creating = tokio::spawn({
+            let pool = pool.clone();
+            async move { pool.acquire().await.map(drop) }
+        });
+        source.started.notified().await;
+        assert_eq!(pool.live(), 1);
+        creating.abort();
+        assert!(creating.await.unwrap_err().is_cancelled());
+        assert_eq!(pool.live(), 0);
     }
 
     #[tokio::test]

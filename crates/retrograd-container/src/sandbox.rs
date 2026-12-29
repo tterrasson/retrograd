@@ -694,11 +694,32 @@ impl SandboxSource for ContainerSource {
             .create_container(None::<CreateContainerOptions>, body)
             .await
             .map_err(|error| docker_error("create a sandbox container", error))?;
-        self.client
+        if let Err(error) = self
+            .client
             .docker()
             .start_container(&created.id, None::<StartContainerOptions>)
             .await
-            .map_err(|error| docker_error("start a sandbox container", error))?;
+        {
+            // `AutoRemove` only collects a container that ran: one that never
+            // started would sit on the daemon until the next run's reap, so
+            // the create is undone here rather than left to the reaper.
+            let options = RemoveContainerOptionsBuilder::default()
+                .force(true)
+                .v(true)
+                .build();
+            if let Err(remove_error) = self
+                .client
+                .docker()
+                .remove_container(&created.id, Some(options))
+                .await
+            {
+                tracing::warn!(
+                    error = %remove_error,
+                    "removing a container that failed to start failed"
+                );
+            }
+            return Err(docker_error("start a sandbox container", error));
+        }
         let sandbox = Arc::new(ContainerSandbox::new(
             self.client.clone(),
             created.id,
