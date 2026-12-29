@@ -54,11 +54,18 @@ pub struct Footprint {
 impl Footprint {
     /// What the lowering alone says, before any device is asked.
     pub fn of(lowered: &LoopKernel) -> Footprint {
-        let words: u32 = lowered.shared.iter().map(|(_, len)| *len).sum();
+        // Saturating throughout: these numbers come from a schedule under
+        // arbitration, and a product or sum that wraps would read as a small
+        // footprint - or panic in a debug build - before the device's own
+        // limits refuse the geometry.
+        let words: u32 = lowered
+            .shared
+            .iter()
+            .fold(0u32, |n, (_, len)| n.saturating_add(*len));
         let block = lowered.schedule.block();
         Footprint {
             shared_bytes: words.saturating_mul(4),
-            lanes: block[0] * block[1] * block[2],
+            lanes: block[0].saturating_mul(block[1]).saturating_mul(block[2]),
             ..Footprint::default()
         }
     }

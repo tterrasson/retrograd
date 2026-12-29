@@ -35,19 +35,28 @@ pub struct Geometry {
 /// `ne[]`, `nb[]` and the byte size of argument `arg` under `extents`
 /// (axis order).
 pub fn geometry(lk: &LoopKernel, arg: usize, extents: &[usize]) -> Result<Geometry, SweepError> {
+    let (binding, axes) = lk
+        .args
+        .get(arg)
+        .zip(lk.arg_axes.get(arg))
+        .filter(|(_, axes)| axes.len() <= 4)
+        .ok_or_else(|| SweepError::Unbindable {
+            kernel: lk.name.clone(),
+            why: format!("missing or invalid argument geometry at index {arg}"),
+        })?;
     let fail = || SweepError::Unbindable {
         kernel: lk.name.clone(),
-        why: format!("binding '{}' geometry overflows usize", lk.args[arg].name),
+        why: format!("binding '{}' geometry overflows usize", binding.name),
     };
-    let dtype = lk.args[arg].ty.dtype;
+    let dtype = binding.ty.dtype;
     let mut ne = [1usize; 4];
-    for (d, axis) in lk.arg_axes[arg].iter().enumerate() {
+    for (d, axis) in axes.iter().enumerate() {
         if let Some(a) = axis {
             ne[d] = *extents
                 .get(a.0 as usize)
                 .ok_or_else(|| SweepError::Unbindable {
                     kernel: lk.name.clone(),
-                    why: format!("binding '{}' refers to a missing axis", lk.args[arg].name),
+                    why: format!("binding '{}' refers to a missing axis", binding.name),
                 })?;
         }
     }
@@ -65,6 +74,15 @@ pub fn geometry(lk: &LoopKernel, arg: usize, extents: &[usize]) -> Result<Geomet
     nb[2] = nb[1].checked_mul(ne[1]).ok_or_else(fail)?;
     nb[3] = nb[2].checked_mul(ne[2]).ok_or_else(fail)?;
     let bytes = nb[3].checked_mul(ne[3]).ok_or_else(fail)?;
+    if bytes > isize::MAX as usize {
+        return Err(SweepError::Unbindable {
+            kernel: lk.name.clone(),
+            why: format!(
+                "binding '{}' exceeds the allocation size limit",
+                binding.name
+            ),
+        });
+    }
     Ok(Geometry { ne, nb, bytes })
 }
 
@@ -149,7 +167,10 @@ impl Fixture {
             )));
         };
 
-        let mut seed = 0x9e37_79b9u64 ^ extents.iter().fold(1u64, |a, e| a * 31 + *e as u64);
+        let mut seed = 0x9e37_79b9u64
+            ^ extents
+                .iter()
+                .fold(1u64, |a, e| a.wrapping_mul(31).wrapping_add(*e as u64));
         let geo: Vec<Geometry> = (0..lk.args.len())
             .map(|a| geometry(lk, a, extents))
             .collect::<Result<_, _>>()?;
@@ -162,13 +183,19 @@ impl Fixture {
             let g = geo[a];
             inputs.push(match arg.ty.dtype {
                 DType::F32 => Buf::F32((0..g.bytes / 4).map(|_| rng(&mut seed) * 1.5).collect()),
-                DType::F16 => Buf::Bytes(
-                    (0..g.bytes / 2)
-                        .flat_map(|_| {
-                            rir_lower::interp::f32_to_f16(rng(&mut seed) * 1.5).to_le_bytes()
-                        })
-                        .collect(),
-                ),
+                DType::F16 => {
+                    // `flat_map(..).collect()` would grow the Vec by doubling
+                    // from zero - `flat_map` reports no lower bound - so the
+                    // whole fixture would be reallocated and copied log2(n)
+                    // times. The byte count is known up front.
+                    let mut bytes = Vec::with_capacity(g.bytes);
+                    for _ in 0..g.bytes / 2 {
+                        bytes.extend_from_slice(
+                            &rir_lower::interp::f32_to_f16(rng(&mut seed) * 1.5).to_le_bytes(),
+                        );
+                    }
+                    Buf::Bytes(bytes)
+                }
                 DType::Quant(q) => {
                     // `geometry` already performed the checked product. The
                     // packed byte size divided by one block is the exact block
@@ -252,7 +279,12 @@ pub fn push_values(
                 .iter()
                 .position(|a| a.name == axis)
                 .ok_or_else(|| unbindable(format!("push constant {} is no axis", pc.name)))?;
-            v.u32(&pc.name, as_u32(&pc.name, extents[i])?);
+            // `extents` is the caller's slice, not `lk.axes`: a shape shorter
+            // than the kernel's axis list is a refusal, not an index past it.
+            let extent = *extents
+                .get(i)
+                .ok_or_else(|| unbindable(format!("axis '{axis}' has no extent in this shape")))?;
+            v.u32(&pc.name, as_u32(&pc.name, extent)?);
             continue;
         }
         if let Some((arg, dim)) = pc
@@ -261,12 +293,16 @@ pub fn push_values(
             .and_then(|(a, d)| d.parse::<usize>().ok().map(|d| (a, d)))
             && let Some(i) = lk.args.iter().position(|x| x.name == arg)
         {
-            let stride = nbs[i].get(dim).copied().ok_or_else(|| {
-                unbindable(format!(
-                    "push constant {} names no stride dimension",
-                    pc.name
-                ))
-            })?;
+            let stride = nbs
+                .get(i)
+                .and_then(|nb| nb.get(dim))
+                .copied()
+                .ok_or_else(|| {
+                    unbindable(format!(
+                        "push constant {} names no stride dimension",
+                        pc.name
+                    ))
+                })?;
             v.u32(&pc.name, as_u32(&pc.name, stride)?);
             continue;
         }
@@ -278,7 +314,12 @@ pub fn push_values(
         if pc.name.starts_with("rir_flat") {
             let flat = lk.flat_axes();
             let divisor = |i: usize| -> Result<u32, SweepError> {
-                let (ax, per) = flat[i];
+                // The index is parsed out of the push constant's name: a name
+                // the lowering never emitted is a refusal, not an index past
+                // the flat axis list.
+                let (ax, per) = *flat
+                    .get(i)
+                    .ok_or_else(|| unbindable(format!("flat push constant names no axis {i}")))?;
                 let extent = *extents
                     .get(ax.0 as usize)
                     .ok_or_else(|| unbindable(format!("flat axis {} is absent", ax.0)))?;
@@ -298,6 +339,9 @@ pub fn push_values(
                 .and_then(|(i, f)| i.parse::<usize>().ok().map(|i| (i, f)))
                 .ok_or_else(|| unbindable(format!("flat push constant name {}", pc.name)))?;
             let d = divisor(i)?;
+            if !(1..=1 << 31).contains(&d) {
+                return Err(unbindable(format!("flat divisor {d} outside 1..=2^31")));
+            }
             let (mp, sh) = rir_lower::fastdiv_magic(d);
             v.u32(
                 &pc.name,
@@ -328,4 +372,24 @@ pub fn push_values(
         v.f32(&pc.name, value);
     }
     Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::candidates::{Subject, candidates};
+    use rir_lower::GpuBackend;
+
+    #[test]
+    fn malformed_geometry_is_rejected_before_allocation() {
+        let subject = Subject::resolve("rms_norm").unwrap();
+        let schedule = candidates(&subject, GpuBackend::Metal).remove(0).schedule;
+        let mut kernel = rir_lower::lower(&subject.kernel, schedule).unwrap();
+        assert!(geometry(&kernel, 0, &[32, 1, 1, 1]).is_ok());
+        assert!(geometry(&kernel, kernel.args.len(), &[1; 4]).is_err());
+        assert!(geometry(&kernel, 0, &[]).is_err());
+        assert!(geometry(&kernel, 0, &[usize::MAX; 4]).is_err());
+        kernel.arg_axes[0].resize(5, None);
+        assert!(geometry(&kernel, 0, &[1; 4]).is_err());
+    }
 }

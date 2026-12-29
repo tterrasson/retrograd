@@ -74,6 +74,12 @@ pub fn fastdiv_magic(d: u32) -> (u32, u32) {
     while l < 32 && (1u64 << l) < d as u64 {
         l += 1;
     }
+    // Narrowing proof for the `as u32` below. `l` is minimal with `2^l >= d`
+    // and the assert above caps it at 31. If `d == 2^l` the product is zero
+    // and `mp == 1`. Otherwise `2^(l-1) < d < 2^l`, so
+    // `r = (2^l - d)/d = 2^l/d - 1 <= (2^(l-1) - 1)/(2^(l-1) + 1) < 1 - 2^-(l-1)
+    // <= 1 - 2^-30`, and `mp = floor(2^32 * r) + 1 <= 2^32 - 4 + 1 < 2^32`:
+    // the cast never truncates.
     let mp = (((1u64 << 32) * ((1u64 << l) - d as u64)) / d as u64 + 1) as u32;
     (mp, l)
 }
