@@ -310,8 +310,7 @@ pub fn emit_cuda(k: &LoopKernel) -> Result<String, EmitError> {
         let name = p.shared(*array);
         p.line(&format!("__shared__ float {name}[{len}];"));
     }
-    let body = k.body.clone();
-    p.stmts(&body)?;
+    p.stmts(&k.body)?;
     p.indent = 0;
     p.line("}");
     p.line("");

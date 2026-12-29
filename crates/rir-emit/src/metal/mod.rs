@@ -162,8 +162,7 @@ pub fn emit_metal(k: &LoopKernel) -> Result<String, EmitError> {
         let name = p.shared(*array);
         p.line(&format!("threadgroup float {name}[{len}];"));
     }
-    let body = k.body.clone();
-    p.stmts(&body)?;
+    p.stmts(&k.body)?;
     p.indent = 0;
     p.line("}");
     Ok(p.out)

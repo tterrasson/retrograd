@@ -237,8 +237,7 @@ pub fn emit_cpu(k: &LoopKernel) -> Result<String, EmitError> {
     }
     p.line(") {");
     p.indent = 1;
-    let body = k.body.clone();
-    p.stmts(&body)?;
+    p.stmts(&k.body)?;
     p.indent = 0;
     p.line("}");
 

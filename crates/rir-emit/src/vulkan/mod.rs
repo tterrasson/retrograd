@@ -180,8 +180,7 @@ pub fn emit_vulkan(k: &LoopKernel) -> Result<String, EmitError> {
 
     p.line("void main() {");
     p.indent = 1;
-    let body = k.body.clone();
-    p.stmts(&body)?;
+    p.stmts(&k.body)?;
     p.indent = 0;
     p.line("}");
 
