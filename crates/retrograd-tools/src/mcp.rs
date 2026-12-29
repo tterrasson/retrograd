@@ -158,7 +158,7 @@ impl McpToolProvider {
                 })
             }))
             .await;
-            return Err(failure.err().expect("required connection failed"));
+            return Err(failure.expect_err("required connection failed"));
         }
 
         let mut servers = Vec::new();
