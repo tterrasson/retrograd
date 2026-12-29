@@ -257,10 +257,13 @@ fn insert(response: &mut Response, name: header::HeaderName, value: &str) {
 }
 
 fn entity_tag(sha256: &[u8; 32]) -> String {
+    use std::fmt::Write as _;
     let mut tag = String::with_capacity(66);
     tag.push('"');
     for byte in sha256 {
-        tag.push_str(&format!("{byte:02x}"));
+        // Writing into the tag directly: a `format!` per byte would allocate
+        // thirty-two small strings for one header.
+        let _ = write!(tag, "{byte:02x}");
     }
     tag.push('"');
     tag
