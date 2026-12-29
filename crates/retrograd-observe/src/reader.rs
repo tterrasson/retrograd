@@ -363,6 +363,10 @@ pub struct ObserveIndex {
     /// Batches dropped because they were broken off, and lines that were not
     /// records at all.
     skipped: u64,
+    /// `skipped` as of `committed`. The uncommitted tail is re-read on every
+    /// refresh, so its skips are counted afresh each pass rather than added to
+    /// a running total that would grow without the file changing.
+    committed_skipped: u64,
 }
 
 impl ObserveIndex {
@@ -378,6 +382,7 @@ impl ObserveIndex {
             updates: BTreeMap::new(),
             prompts: HashMap::new(),
             skipped: 0,
+            committed_skipped: 0,
         };
         index.refresh()?;
         Ok(index)
@@ -401,8 +406,10 @@ impl ObserveIndex {
                 updates: BTreeMap::new(),
                 prompts: HashMap::new(),
                 skipped: 0,
+                committed_skipped: 0,
             };
         }
+        self.skipped = self.committed_skipped;
         if length == self.committed {
             return Ok(());
         }
@@ -414,6 +421,9 @@ impl ObserveIndex {
         let mut position = self.committed;
         let mut open: Vec<(IndexLine, LineRef)> = Vec::new();
         let mut buffer = Vec::new();
+        // Skips counted past `committed` during this pass. The tail is re-read
+        // on the next refresh, so they are reported afresh, never accumulated.
+        let mut tail_skipped = 0_u64;
         loop {
             buffer.clear();
             let read = reader
@@ -431,7 +441,7 @@ impl ObserveIndex {
             let text = &buffer[..read - 1];
             if text.iter().all(u8::is_ascii_whitespace) {
                 if open.is_empty() {
-                    self.committed = position;
+                    self.commit(position, &mut tail_skipped);
                 }
                 continue;
             }
@@ -447,9 +457,9 @@ impl ObserveIndex {
                             version: v,
                         });
                     }
-                    self.skipped += 1;
+                    tail_skipped += 1;
                     if open.is_empty() {
-                        self.committed = position;
+                        self.commit(position, &mut tail_skipped);
                     }
                     continue;
                 }
@@ -470,12 +480,12 @@ impl ObserveIndex {
             if !continues {
                 if !open.is_empty() {
                     // Broken off by a newer batch: never finished, never read.
-                    self.skipped += 1;
+                    tail_skipped += 1;
                     open.clear();
                 }
                 if record.batch_index != 0 || record.batch_len == 0 {
-                    self.skipped += 1;
-                    self.committed = position;
+                    tail_skipped += 1;
+                    self.commit(position, &mut tail_skipped);
                     continue;
                 }
             }
@@ -483,12 +493,25 @@ impl ObserveIndex {
             open.push((record, line));
             if complete {
                 for (record, line) in open.drain(..) {
-                    self.ingest(record, line);
+                    self.ingest(record, line, &mut tail_skipped);
                 }
-                self.committed = position;
+                self.commit(position, &mut tail_skipped);
             }
         }
+        // The uncommitted tail is re-read on the next refresh: its skips are
+        // reported afresh, not accumulated on top of the previous pass.
+        self.skipped = self.committed_skipped + tail_skipped;
         Ok(())
+    }
+
+    /// Advances `committed` to `position`, folding the skips counted since the
+    /// previous commit into `committed_skipped`. Every skip folded here sits on
+    /// a line that ends at or before `position`, so the next pass - which
+    /// resumes at `committed` - cannot count it twice.
+    fn commit(&mut self, position: u64, tail_skipped: &mut u64) {
+        self.committed = position;
+        self.committed_skipped += *tail_skipped;
+        *tail_skipped = 0;
     }
 
     fn io(&self, source: io::Error) -> ReadError {
@@ -498,7 +521,7 @@ impl ObserveIndex {
         }
     }
 
-    fn ingest(&mut self, record: IndexLine, line: LineRef) {
+    fn ingest(&mut self, record: IndexLine, line: LineRef, skipped: &mut u64) {
         let segment = record.segment;
         match record.kind.as_str() {
             "run" => {
@@ -532,7 +555,7 @@ impl ObserveIndex {
             }
             "rollout" => {
                 let (Some(update), Some(member)) = (record.update, record.member) else {
-                    self.skipped += 1;
+                    *skipped += 1;
                     return;
                 };
                 let messages = record.messages.as_deref().unwrap_or_default();
@@ -574,7 +597,7 @@ impl ObserveIndex {
             }
             "selection" | "outcome" => {
                 let Some(update) = record.update else {
-                    self.skipped += 1;
+                    *skipped += 1;
                     return;
                 };
                 let index = self.updates.entry((segment, update)).or_default();
@@ -589,7 +612,7 @@ impl ObserveIndex {
             }
             "update" => {
                 let Some(update) = record.update else {
-                    self.skipped += 1;
+                    *skipped += 1;
                     return;
                 };
                 let index = self.updates.entry((segment, update)).or_default();
@@ -741,11 +764,14 @@ impl ObserveIndex {
     }
 }
 
-/// A rollout as the optimizer finally saw it.
-fn effective(index: &UpdateIndex, entry: &MemberEntry) -> MemberEntry {
+/// Eligibility and training as the `selection` and `outcome` records left
+/// them, without cloning the entry: the summary folds these two flags per
+/// member and never needs the rest of the clone.
+fn effective_state(index: &UpdateIndex, entry: &MemberEntry) -> (Option<bool>, Option<bool>) {
     let key = (entry.group, entry.member);
-    let selection = index.selection.get(&key);
-    let eligible = selection
+    let eligible = index
+        .selection
+        .get(&key)
         .and_then(|selection| selection.eligible)
         .or(entry.eligible);
     let trained = match index.outcome.get(&key) {
@@ -753,6 +779,14 @@ fn effective(index: &UpdateIndex, entry: &MemberEntry) -> MemberEntry {
         None if entry.trained == Some(false) || eligible == Some(false) => Some(false),
         None => None,
     };
+    (eligible, trained)
+}
+
+/// A rollout as the optimizer finally saw it.
+fn effective(index: &UpdateIndex, entry: &MemberEntry) -> MemberEntry {
+    let key = (entry.group, entry.member);
+    let selection = index.selection.get(&key);
+    let (eligible, trained) = effective_state(index, entry);
     MemberEntry {
         eligible,
         trained,
@@ -768,21 +802,33 @@ fn effective(index: &UpdateIndex, entry: &MemberEntry) -> MemberEntry {
 }
 
 fn summarize(segment: u32, update: u32, index: &UpdateIndex) -> UpdateEntry {
-    let members: Vec<MemberEntry> = index
-        .rollouts
-        .values()
-        .map(|(entry, _)| effective(index, entry))
-        .collect();
-    let rewards: Vec<f32> = members
-        .iter()
-        .filter_map(|member| member.reward)
-        .filter(|reward| reward.is_finite())
-        .collect();
-    let groups = {
-        let mut groups: Vec<Option<usize>> = members.iter().map(|member| member.group).collect();
-        groups.dedup();
-        groups.len()
-    };
+    // Folded straight from the index: cloning every member into a Vec just to
+    // count them would duplicate each entry's strings on every listing.
+    // MemberKey sorts by group first, so each group occupies a single run.
+    let mut previous = None;
+    let mut groups = 0;
+    let mut trained = 0_usize;
+    let mut reward_sum = 0.0_f32;
+    let mut reward_count = 0_usize;
+    let mut reward_min = f32::INFINITY;
+    let mut reward_max = f32::NEG_INFINITY;
+    for (key, (entry, _)) in &index.rollouts {
+        if previous != Some(key.0) {
+            groups += 1;
+            previous = Some(key.0);
+        }
+        if effective_state(index, entry).1 == Some(true) {
+            trained += 1;
+        }
+        if let Some(reward) = entry.reward.filter(|reward| reward.is_finite()) {
+            // Accumulated in the index's own order, so the f32 sum is
+            // bit-identical to summing the collected Vec the fold replaces.
+            reward_sum += reward;
+            reward_count += 1;
+            reward_min = reward_min.min(reward);
+            reward_max = reward_max.max(reward);
+        }
+    }
     UpdateEntry {
         segment,
         update,
@@ -790,16 +836,12 @@ fn summarize(segment: u32, update: u32, index: &UpdateIndex) -> UpdateEntry {
         time: index.time.clone(),
         metrics: index.metrics.clone(),
         groups,
-        rollouts: members.len(),
-        trained: members
-            .iter()
-            .filter(|member| member.trained == Some(true))
-            .count(),
+        rollouts: index.rollouts.len(),
+        trained,
         // A mean of at most a few thousand rewards: the count is exact in f32.
-        reward_mean: (!rewards.is_empty())
-            .then(|| rewards.iter().sum::<f32>() / rewards.len() as f32),
-        reward_min: rewards.iter().copied().reduce(f32::min),
-        reward_max: rewards.iter().copied().reduce(f32::max),
+        reward_mean: (reward_count > 0).then(|| reward_sum / reward_count as f32),
+        reward_min: (reward_count > 0).then_some(reward_min),
+        reward_max: (reward_count > 0).then_some(reward_max),
     }
 }
 
@@ -1066,5 +1108,30 @@ mod tests {
         let index = ObserveIndex::open(log.dir.path()).expect("open");
         assert!(index.run().is_none());
         assert!(index.updates().is_empty());
+    }
+
+    #[test]
+    fn a_broken_tail_is_counted_once_not_on_every_refresh() {
+        let mut log = Log::new("skipped-tail");
+        log.batch(0, vec![run(None)])
+            .batch(0, vec![rollout(1, 0, 0, 1.0), rollout(1, 0, 1, 0.0)]);
+        // The batch's second line never arrives, and a garbage line follows
+        // the first: the tail past the last complete batch is never committed.
+        log.lines.pop();
+        log.lines.push("not json".to_string());
+        log.write();
+        let mut index = ObserveIndex::open(log.dir.path()).expect("open");
+        assert_eq!(index.skipped(), 1);
+        // That tail is re-read on every refresh: the count must stay put
+        // rather than grow while the file does not change.
+        for _ in 0..3 {
+            index.refresh().expect("refresh");
+            assert_eq!(index.skipped(), 1);
+        }
+        // Recovery can truncate exactly to the previous commit.
+        log.lines.truncate(1);
+        log.write();
+        index.refresh().unwrap();
+        assert_eq!(index.skipped(), 0);
     }
 }
