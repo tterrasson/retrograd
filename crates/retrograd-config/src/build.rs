@@ -82,7 +82,10 @@ pub fn build_with(
     root: &Path,
     overrides: ModelOverride,
 ) -> Result<RunConfig> {
-    let model = match (overrides.path, file.model.path.clone()) {
+    // Taken rather than cloned: the destructuring below drops `model` whole,
+    // so the path would be cloned only to be thrown away.
+    let mut file = file;
+    let model = match (overrides.path, file.model.path.take()) {
         (Some(path), _) => path,
         (None, Some(path)) => resolve(root, path),
         (None, None) => {

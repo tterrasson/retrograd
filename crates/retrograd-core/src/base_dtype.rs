@@ -547,10 +547,11 @@ pub fn base_dtype_backends(
     optimizer: OptimizerKind,
     master: bool,
 ) -> impl Iterator<Item = &'static str> {
-    let name = dtype.name().to_string();
     BASE_DTYPE_TABLE
         .iter()
-        .filter(move |row| row.dtype == name && row.optimizer == optimizer && row.master == master)
+        .filter(move |row| {
+            row.dtype == dtype.name() && row.optimizer == optimizer && row.master == master
+        })
         .map(|row| row.backend)
 }
 
