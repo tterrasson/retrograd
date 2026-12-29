@@ -32,6 +32,9 @@ pub(crate) fn judge(args: Vec<String>) -> Result<()> {
         }
         match argument.as_str() {
             "--fixtures" => {
+                if fixtures.is_some() {
+                    return Err(Error::invalid("judge eval accepts --fixtures at most once"));
+                }
                 fixtures =
                     Some(PathBuf::from(args.next().ok_or_else(|| {
                         Error::invalid("--fixtures requires a path")

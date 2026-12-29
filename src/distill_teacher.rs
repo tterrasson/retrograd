@@ -62,7 +62,15 @@ fn parse(args: &[String]) -> Result<Args> {
             "--data" => parsed.data = Some(PathBuf::from(line.value(argument)?)),
             "--model" => parsed.model = Some(PathBuf::from(line.value(argument)?)),
             "--device" => parsed.device = Some(line.value(argument)?.parse()?),
-            "--ctx" => parsed.ctx = Some(line.parse(argument, "an integer")?),
+            "--ctx" => {
+                let ctx: u32 = line.parse(argument, "an integer")?;
+                if ctx == 0 {
+                    return Err(Error::invalid(
+                        "distill-teacher --ctx must be greater than zero",
+                    ));
+                }
+                parsed.ctx = Some(ctx);
+            }
             other if other.starts_with("--") && !FLAGS.contains(&other) => {
                 return Err(line.unknown(other));
             }
@@ -219,7 +227,10 @@ pub(crate) fn distill_teacher(args: Vec<String>) -> Result<()> {
         .inspect_err(|_| ui.fail_spinner(scoring.clone(), "scoring failed"))?;
     let header = TopKHeader {
         version: VERSION,
+        // Narrowing usize -> u32, proven by the parse-time bound: k is in
+        // 1..=MAX_K and MAX_K (64) fits in u32.
         k: k as u32,
+        // Widening usize -> u64.
         n_rows: prepared.tokens.len() as u64,
         vocab_size,
         tokenizer_hash: tokenizer_fingerprint(vocab_size, &witnesses),
@@ -261,6 +272,7 @@ mod tests {
     #[test]
     fn a_config_file_is_required_and_flags_take_values() {
         assert!(parse(&[]).is_err());
+        assert!(parse(&["run.toml".into(), "--ctx".into(), "0".into()]).is_err());
         let args = parse(&[
             "run.toml".into(),
             "--k".into(),
