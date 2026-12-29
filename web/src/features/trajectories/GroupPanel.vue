@@ -67,15 +67,24 @@ const members = computed(() =>
     (member) => acceptsSummary(props.filters, member) && acceptsText(member.member),
   ),
 )
-const scale = computed(() =>
-  Math.max(1e-9, ...props.group.members.map((member) => Math.abs(member.advantage ?? 0))),
-)
+const scale = computed(() => {
+  let largest = 1e-9
+  for (const member of props.group.members) {
+    const advantage = Math.abs(member.advantage ?? 0)
+    if (advantage > largest) largest = advantage
+  }
+  return largest
+})
 const rewards = computed(() => byReward(props.group.members).map((member) => member.reward ?? null))
 const rewardRange = computed(() => {
-  const values = rewards.value.filter(
-    (value): value is number => value !== null && Number.isFinite(value),
-  )
-  return values.length ? { low: Math.min(...values), high: Math.max(...values) } : null
+  let low = Infinity
+  let high = -Infinity
+  for (const value of rewards.value) {
+    if (value === null || !Number.isFinite(value)) continue
+    if (value < low) low = value
+    if (value > high) high = value
+  }
+  return low <= high ? { low, high } : null
 })
 const zeroSignal = computed(() =>
   props.group.members.some((member) => member.skip_reason === 'zero_signal'),

@@ -7,10 +7,17 @@ const props = defineProps<{ updates: UpdateSummary[]; selected: number | null }>
 const emit = defineEmits<{ select: [number] }>()
 
 const range = computed(() => {
-  const values = props.updates
-    .map((entry) => entry.metrics['reward/mean'])
-    .filter((value): value is number => value !== undefined && Number.isFinite(value))
-  return values.length ? { low: Math.min(...values), high: Math.max(...values) } : null
+  // A loop, not Math.min(...values): a long run numbers its updates in the
+  // hundreds of thousands, and a spread that large overflows the call stack.
+  let low = Infinity
+  let high = -Infinity
+  for (const entry of props.updates) {
+    const value = entry.metrics['reward/mean']
+    if (value === undefined || !Number.isFinite(value)) continue
+    if (value < low) low = value
+    if (value > high) high = value
+  }
+  return low <= high ? { low, high } : null
 })
 function width(entry: UpdateSummary): string {
   const value = entry.metrics['reward/mean']

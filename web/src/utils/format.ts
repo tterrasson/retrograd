@@ -51,32 +51,29 @@ export function formatDate(unixSeconds: number | null | undefined): string {
   return new Date(unixSeconds * 1000).toLocaleString()
 }
 
+const RELATIVE_UNITS: [number, Intl.RelativeTimeFormatUnit][] = [
+  [31_557_600, 'year'],
+  [2_629_800, 'month'],
+  [604_800, 'week'],
+  [86_400, 'day'],
+  [3600, 'hour'],
+  [60, 'minute'],
+  [1, 'second'],
+]
+// Constructed once: building an Intl.RelativeTimeFormat per call is costly,
+// and RelativeTime invokes this formatter for every row of every table.
+const relativeFormat = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+
 /** "3 min ago", "in 2 h". `now` is injectable for tests. */
 export function formatRelative(unixSeconds: number | null | undefined, now = Date.now()): string {
   if (!unixSeconds) return '–'
   const delta = Math.round(unixSeconds - now / 1000)
   const magnitude = Math.abs(delta)
-  const units: [number, Intl.RelativeTimeFormatUnit][] = [
-    [60, 'second'],
-    [3600, 'minute'],
-    [86_400, 'hour'],
-    [604_800, 'day'],
-    [2_629_800, 'week'],
-    [31_557_600, 'month'],
-    [Infinity, 'year'],
-  ]
-  const divisors: Record<string, number> = {
-    second: 1,
-    minute: 60,
-    hour: 3600,
-    day: 86_400,
-    week: 604_800,
-    month: 2_629_800,
-    year: 31_557_600,
-  }
-  const format = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
-  for (const [limit, unit] of units) {
-    if (magnitude < limit) return format.format(Math.round(delta / (divisors[unit] ?? 1)), unit)
+  if (Number.isFinite(delta)) {
+    for (const [seconds, unit] of RELATIVE_UNITS) {
+      if (magnitude >= seconds || unit === 'second')
+        return relativeFormat.format(Math.round(delta / seconds), unit)
+    }
   }
   return formatDate(unixSeconds)
 }
