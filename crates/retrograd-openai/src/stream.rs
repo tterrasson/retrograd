@@ -92,10 +92,11 @@ impl StreamParser {
         };
         let safe = parsed.content.len().saturating_sub(held);
         if parsed.content.starts_with(self.sent.as_str()) && safe > self.sent.len() {
-            out.push(StreamDelta::Content(
-                parsed.content[self.sent.len()..safe].to_owned(),
-            ));
-            self.sent = parsed.content[..safe].to_owned();
+            // Only the newly safe slice is copied - into the delta and into
+            // `sent` - rather than the whole prefix again on every token.
+            let fresh = &parsed.content[self.sent.len()..safe];
+            out.push(StreamDelta::Content(fresh.to_owned()));
+            self.sent.push_str(fresh);
         }
         // The reasoning block is diffed the same way: prefix-stable, with the
         // same ambiguous trailing tag held back until the end.
@@ -108,10 +109,9 @@ impl StreamParser {
         if parsed.reasoning.starts_with(self.sent_reasoning.as_str())
             && safe_reasoning > self.sent_reasoning.len()
         {
-            out.push(StreamDelta::Reasoning(
-                parsed.reasoning[self.sent_reasoning.len()..safe_reasoning].to_owned(),
-            ));
-            self.sent_reasoning = parsed.reasoning[..safe_reasoning].to_owned();
+            let fresh = &parsed.reasoning[self.sent_reasoning.len()..safe_reasoning];
+            out.push(StreamDelta::Reasoning(fresh.to_owned()));
+            self.sent_reasoning.push_str(fresh);
         }
         // A partial parse that revises a prefix already sent sends nothing: the
         // buffer is kept and the final parse reconciles.
@@ -139,11 +139,12 @@ impl StreamParser {
                 && call.arguments.starts_with(&sent.arguments)
                 && call.arguments.len() > sent.arguments.len()
             {
+                let fresh = &call.arguments[sent.arguments.len()..];
                 out.push(StreamDelta::CallArguments {
                     index,
-                    delta: call.arguments[sent.arguments.len()..].to_owned(),
+                    delta: fresh.to_owned(),
                 });
-                sent.arguments = call.arguments.clone();
+                sent.arguments.push_str(fresh);
             }
         }
         out

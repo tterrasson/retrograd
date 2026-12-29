@@ -154,8 +154,16 @@ impl ChatModel for Trainer {
 
 /// The parser a template yields, per tool catalog, for as long as one set of
 /// weights stays loaded. Same key the rollouts cache their rendering by.
+///
+/// Bounded: the catalog is the client's, so an unbounded map would let one
+/// client grow the session's memory for as long as the weights stay loaded.
+/// At the cap the cache is cleared rather than evicting one entry - a cache
+/// miss only re-asks the template, the same trade the planning caches make.
 #[derive(Default)]
 pub struct ParserCache(HashMap<String, Option<String>>);
+
+/// Most tool catalogs kept before the cache is cleared.
+const PARSER_CACHE_ENTRIES: usize = 32;
 
 impl ParserCache {
     fn parser(&mut self, model: &dyn PromptModel, tools_json: &str) -> CoreResult<Option<String>> {
@@ -163,6 +171,9 @@ impl ParserCache {
             return Ok(parser.clone());
         }
         let parser = model.tool_call_parser(tools_json)?;
+        if self.0.len() >= PARSER_CACHE_ENTRIES {
+            self.0.clear();
+        }
         self.0.insert(tools_json.to_owned(), parser.clone());
         Ok(parser)
     }
