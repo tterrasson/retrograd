@@ -44,7 +44,7 @@ fn parse_decide_args(args: &[String]) -> Result<DecideArgs> {
     let mut template = None;
     let mut max_head_tokens = None;
     let mut pack = None;
-    let mut seen = [false; 7];
+    let mut seen = [false; FLAGS.len()];
     let mut args = Args::new("decide", args);
     while let Some(flag) = args.next_arg() {
         let Some(index) = FLAGS.iter().position(|known| *known == flag) else {
@@ -57,10 +57,19 @@ fn parse_decide_args(args: &[String]) -> Result<DecideArgs> {
             "--request" => request = Some(args.value(flag)?),
             "--device" => device = args.value(flag)?.parse()?,
             "--template" => template = Some(PathBuf::from(args.value(flag)?)),
-            "--max-head-tokens" => {
-                max_head_tokens = Some(args.parse(flag, "a positive integer")?);
+            "--max-head-tokens" | "--pack" => {
+                let value: usize = args.parse(flag, "a positive integer")?;
+                if value == 0 {
+                    return Err(Error::invalid(format!(
+                        "decide {flag} must be greater than zero"
+                    )));
+                }
+                if flag == "--pack" {
+                    pack = Some(value);
+                } else {
+                    max_head_tokens = Some(value);
+                }
             }
-            "--pack" => pack = Some(args.parse(flag, "a positive integer")?),
             unknown => return Err(args.unknown(unknown)),
         }
     }
@@ -81,6 +90,18 @@ pub(crate) fn decide(args: Vec<String>) -> Result<()> {
         return label::label(&args[1..]);
     }
     let args = parse_decide_args(&args)?;
+    let config = EngineConfig {
+        device: args.device,
+        ..EngineConfig::default()
+    };
+    let slots = config.n_seq_max as usize;
+    if let Some(pack) = args.pack
+        && pack > slots
+    {
+        return Err(Error::invalid(format!(
+            "--pack must be between 1 and {slots}, got {pack}"
+        )));
+    }
     let body = match &args.request {
         Some(path) => std::fs::read(path)
             .map_err(|error| Error::invalid(format!("cannot read {}: {error}", path.display())))?,
@@ -90,14 +111,7 @@ pub(crate) fn decide(args: Vec<String>) -> Result<()> {
             body
         }
     };
-    let n_seq_max = EngineConfig::default().n_seq_max;
-    let mut engine = Engine::new(
-        &args.model,
-        &EngineConfig {
-            device: args.device,
-            ..EngineConfig::default()
-        },
-    )?;
+    let mut engine = Engine::new(&args.model, &config)?;
     let source = args
         .template
         .as_ref()
@@ -106,23 +120,24 @@ pub(crate) fn decide(args: Vec<String>) -> Result<()> {
                 .map_err(|error| Error::invalid(format!("cannot read {}: {error}", path.display())))
         })
         .transpose()?;
-    let mut info = if engine.decision_metadata()?.decision_type.is_none() {
+    // Causal setup installs its own template. Apply an explicit override
+    // afterwards, but before reading a native model's decision information.
+    let causal = if engine.decision_metadata()?.decision_type.is_none() {
         engine.set_chat_template_variables(r#"{"enable_thinking":false}"#)?;
-        engine.configure_causal_decision()?.0
+        Some(engine.configure_causal_decision()?.0)
     } else {
-        if let Some(source) = &source {
-            engine.set_decision_template(Some(source))?;
-        }
-        engine.decision_info()?
+        None
     };
     if let Some(source) = &source {
         engine.set_decision_template(Some(source))?;
     }
+    let mut info = match causal {
+        Some(info) => info,
+        None => engine.decision_info()?,
+    };
     if let Some(adapter) = &args.adapter {
         engine.load_lora(adapter)?;
-    }
-    // An adapter trained here carries the temperatures fitted on its weights.
-    if let Some(adapter) = &args.adapter {
+        // An adapter trained here carries the temperatures fitted on its weights.
         info = info
             .with_adapter_temperatures(&retrograd::trainer::adapter_decision_metadata(adapter)?)?;
     }
@@ -130,13 +145,6 @@ pub(crate) fn decide(args: Vec<String>) -> Result<()> {
         info = info.with_max_head_tokens(max_head_tokens)?;
     }
     if let Some(pack) = args.pack {
-        // Widening u32 -> usize.
-        let slots = n_seq_max as usize;
-        if pack == 0 || pack > slots {
-            return Err(Error::invalid(format!(
-                "--pack must be between 1 and {slots}; got {pack}"
-            )));
-        }
         info = info.with_packing(pack);
     }
     let request = SystemOneRequest::from_slice(&body, &info.readout)?;
@@ -204,6 +212,22 @@ mod tests {
                 pack: Some(2),
             }
         );
+    }
+
+    #[test]
+    fn zero_budgets_are_rejected() {
+        for flag in ["--max-head-tokens", "--pack"] {
+            let error = parse_decide_args(&strings(&[
+                "--model",
+                "m.gguf",
+                "--request",
+                "-",
+                flag,
+                "0",
+            ]))
+            .unwrap_err();
+            assert!(error.to_string().contains(flag));
+        }
     }
 
     #[test]
