@@ -332,8 +332,11 @@ impl<B: DecodeBackend> Scheduler<B> {
             group_ref.reserved = group_ref.reserved.saturating_sub(member_ref.reserved_share);
             member_ref.live = false;
             let text = member_ref.detok.finish();
-            let mut path = group_ref.prompt.clone();
-            path.extend_from_slice(&member_ref.history);
+            let path = self.options.prefix_cache.then(|| {
+                let mut path = group_ref.prompt.clone();
+                path.extend_from_slice(&member_ref.history);
+                path
+            });
             (
                 member_ref.slot,
                 member_ref.request_id,
@@ -376,28 +379,34 @@ impl<B: DecodeBackend> Scheduler<B> {
         // the node covers the first `resident` tokens only. A slot whose span
         // does not start at 0 (SWA evicted the low positions) cannot be
         // shared from zero and is released instead.
-        let (pos_min, pos_max) = self.backend.seq_pos(slot)?;
-        let resident = if pos_min == 0 {
-            (pos_max + 1) as usize
-        } else {
-            0
-        };
-        let node = if self.options.prefix_cache
-            && resident > 0
-            && resident >= self.options.min_prefix_len
-            && resident <= path.len()
-        {
-            let (node, attached) = self.kv.insert(ns, &path[..resident], slot);
-            if !attached {
-                // The exact path already has a node: keep the existing one.
-                self.backend.seq_rm(slot, -1, -1)?;
+        // The member is finished and reported at this point: every release
+        // below runs even when one of them fails, so a backend error cannot
+        // leak the slot or the per-request state - the member is no longer
+        // live, and neither `fail_all` nor `rollback` would release it. The
+        // first error is returned once the cleanup is done.
+        let mut cleanup = Ok(());
+        let mut node = None;
+        let mut attached = false;
+        if let Some(path) = path {
+            match self.backend.seq_pos(slot) {
+                Ok((0, last)) if last >= 0 => {
+                    // A non-negative i32 plus one fits usize on supported hosts.
+                    let resident = last as usize + 1;
+                    if resident >= self.options.min_prefix_len && resident <= path.len() {
+                        let (id, inserted) = self.kv.insert(ns, &path[..resident], slot);
+                        node = Some(id);
+                        attached = inserted;
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => cleanup = Err(error),
             }
-            Some(node)
-        } else {
-            self.backend.seq_rm(slot, -1, -1)?;
-            None
-        };
-        self.backend.request_free(request_id)?;
+        }
+        // Result::and evaluates each release and preserves the first error.
+        if !attached {
+            cleanup = cleanup.and(self.backend.seq_rm(slot, -1, -1));
+        }
+        cleanup = cleanup.and(self.backend.request_free(request_id));
         if let Some(retention) = retention.filter(|_| reason != FinishReason::Cancelled) {
             if let Some(release) = &retention.release {
                 self.release_retained(release);
@@ -406,7 +415,7 @@ impl<B: DecodeBackend> Scheduler<B> {
                 self.retain(retention.key, node);
             }
         }
-        Ok(())
+        cleanup
     }
 
     /// After a failed step: clear every touched slot (a prefix of the

@@ -89,6 +89,10 @@ impl<B: DecodeBackend> Scheduler<B> {
         let mut index = 0;
         while index < self.queue.len() {
             let queued = &self.queue[index];
+            // `validate` refuses an empty prompt at submission; admission
+            // re-checks it because the group composition subtracts from the
+            // prompt length (`prompt.len() - 1`) and would underflow.
+            let empty_prompt = queued.request.prompt.is_empty();
             let prompt_too_long = queued.request.prompt.len() >= n_ctx_seq;
             let too_many_members = queued.request.n() > self.n_slots;
             let top_too_wide = queued.request.n_top_logprobs as usize > vocab;
@@ -104,7 +108,8 @@ impl<B: DecodeBackend> Scheduler<B> {
                     .any(|&(token, _)| token < 0 || token as usize >= vocab)
             });
             let need = reservation(&queued.request, n_ctx_seq);
-            if prompt_too_long
+            if empty_prompt
+                || prompt_too_long
                 || too_many_members
                 || top_too_wide
                 || invalid_token
@@ -112,7 +117,9 @@ impl<B: DecodeBackend> Scheduler<B> {
                 || need > cells_total
             {
                 let queued = self.queue.remove(index).expect("index in range");
-                let message = if prompt_too_long {
+                let message = if empty_prompt {
+                    "a request requires a non-empty prompt".to_string()
+                } else if prompt_too_long {
                     format!(
                         "the prompt ({} tokens) leaves no room to generate in the per-sequence context ({n_ctx_seq})",
                         queued.request.prompt.len()
@@ -238,9 +245,23 @@ impl<B: DecodeBackend> Scheduler<B> {
                 let mut pending = Vec::new();
                 let mut wave_pins = Vec::new();
                 let (mut held_slots, mut held_cells) = (0, 0);
-                while let Some((members, need, node)) =
-                    self.front_fits(n_ctx_seq, held_slots, held_cells, &mut evictions_left)?
-                {
+                loop {
+                    let fit =
+                        self.front_fits(n_ctx_seq, held_slots, held_cells, &mut evictions_left);
+                    let (members, need, node) = match fit {
+                        Ok(Some(fit)) => fit,
+                        Ok(None) => break,
+                        Err(error) => {
+                            // No group was admitted yet. Restore FIFO order for a retry.
+                            for pin in wave_pins {
+                                self.kv.unpin(pin);
+                            }
+                            for queued in pending.into_iter().rev() {
+                                self.queue.push_front(queued);
+                            }
+                            return Err(error);
+                        }
+                    };
                     held_slots += members;
                     held_cells += need;
                     wave_pins.extend(node.map(|node| self.kv.pin_node(node)));
@@ -261,6 +282,15 @@ impl<B: DecodeBackend> Scheduler<B> {
                 }
                 for pin in wave_pins {
                     self.kv.unpin(pin);
+                }
+                if let Err(error) = &admitted {
+                    // The wave could not be admitted: answer the requests
+                    // this pass did not reach instead of dropping them -
+                    // their streams would close without any event. The run
+                    // that failed answered its own members in `admit_group`.
+                    for queued in pending.drain(..) {
+                        let _ = queued.events.try_send(Event::Error(error.clone()));
+                    }
                 }
                 admitted?;
             }
@@ -562,7 +592,25 @@ impl<B: DecodeBackend> Scheduler<B> {
         // Prefix-cache hit into the leader's slot: the shared prefix is copied
         // (or restored from a snapshot) instead of prefilled.
         let leader_slot = members[0].slot;
-        let cache_hit = self.apply_cache_hit(namespace(adapter), &prompt, leader_slot)?;
+        let cache_hit = match self.apply_cache_hit(namespace(adapter), &prompt, leader_slot) {
+            Ok(hit) => hit,
+            Err(error) => {
+                // The group is not admitted: answer every member's stream
+                // (dropping them would close the streams without any event)
+                // and leave the leader slot empty - a failed copy or load may
+                // have made a prefix of it resident.
+                let _ = self.backend.seq_rm(leader_slot, -1, -1);
+                for member in &members {
+                    // Every completion of a request shares a single stream.
+                    if member.index == 0
+                        && let Some(events) = &member.events
+                    {
+                        let _ = events.try_send(Event::Error(error.clone()));
+                    }
+                }
+                return Err(error);
+            }
+        };
         let prefill_from = cache_hit.min(prefix_end);
         // The shared prefix [0, cache_hit) is already resident in the tree's
         // node: only the suffix and the budgets are new cells.

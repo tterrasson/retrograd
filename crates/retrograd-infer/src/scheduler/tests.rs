@@ -68,6 +68,8 @@ fn finished(stream: &EventStream, tokens: usize) {
 struct FailAfterDecode {
     inner: FakeBackend,
     fail_next: bool,
+    fail_position: bool,
+    freed: usize,
 }
 
 impl DecodeBackend for FailAfterDecode {
@@ -88,6 +90,9 @@ impl DecodeBackend for FailAfterDecode {
         self.inner.seq_cp(src, dst, p0, p1)
     }
     fn seq_pos(&self, slot: i32) -> Result<(i32, i32), InferError> {
+        if self.fail_position {
+            return Err(InferError::Failed("position unavailable".into()));
+        }
         self.inner.seq_pos(slot)
     }
     fn seq_save_len(&self, slot: i32, flags: u32) -> Result<usize, InferError> {
@@ -120,6 +125,7 @@ impl DecodeBackend for FailAfterDecode {
         self.inner.memory()
     }
     fn request_free(&mut self, request: i32) -> Result<(), InferError> {
+        self.freed += 1;
         self.inner.request_free(request)
     }
     fn is_eog_token(&self, token: i32) -> Result<bool, InferError> {
@@ -141,10 +147,37 @@ impl DecodeBackend for FailAfterDecode {
 }
 
 #[test]
+fn a_failed_position_query_still_frees_the_completed_request_and_slot() {
+    let backend = FailAfterDecode {
+        inner: FakeBackend::new(1, 32, 32, 100, 99, vec!["x".into(); 100]),
+        fail_next: false,
+        fail_position: true,
+        freed: 0,
+    };
+    let mut scheduler = Scheduler::new(
+        backend,
+        SchedulerOptions {
+            prefix_cache: true,
+            ..SchedulerOptions::default()
+        },
+    );
+    let stream = enqueue(
+        &mut scheduler,
+        Request::single(vec![1, 2], fake_sampling(1, 1)),
+    );
+    assert!(matches!(scheduler.pump(), Err(InferError::Failed(_))));
+    assert_eq!(scheduler.backend.memory().unwrap().cells_used, 0);
+    assert_eq!(scheduler.backend.freed, 1);
+    finished(&stream, 1);
+}
+
+#[test]
 fn partial_step_failure_keeps_capacity_typed_and_clears_kv_before_reuse() {
     let backend = FailAfterDecode {
         inner: FakeBackend::new(1, 32, 3, 100, 99, vec!["x".into(); 100]),
         fail_next: true,
+        fail_position: false,
+        freed: 0,
     };
     let mut scheduler = Scheduler::new(backend, SchedulerOptions::default());
     let stream = enqueue(
