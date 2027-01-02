@@ -2436,6 +2436,7 @@ version = "0.1.0"
 dependencies = [
  "rir-core",
  "rir-emit",
+ "rir-generated",
  "rir-lower",
 ]
 

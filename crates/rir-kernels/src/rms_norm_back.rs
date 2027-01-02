@@ -290,18 +290,7 @@ mod tests {
         }
     }
 
-    // `too_many_arguments` is the only lint the emitted CPU kernels trip, and it
-    // is not a style choice: the arity is the kernel's shape rank plus its
-    // buffers, and the emitter cannot be bent to please a lint without moving
-    // `generated/`, which must regenerate byte for byte. Named rather than blanketed
-    // (`clippy::all`), so the next lint an emitter change trips is reported.
-    #[expect(clippy::too_many_arguments)]
-    mod generated {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../generated/rir/rms_norm_back/cpu.rs"
-        ));
-    }
+    use rir_generated::rms_norm_back as generated;
 
     #[test]
     fn parity_of_the_generated_cpu_against_the_reference() {

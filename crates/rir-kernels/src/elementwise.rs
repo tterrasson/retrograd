@@ -781,25 +781,9 @@ mod tests {
     /// stays independent of what it judges.
     use rir_lower::interp::f16_to_f32 as half_to_f32;
 
-    mod generated_add {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../generated/rir/add/cpu.rs"
-        ));
-    }
+    use rir_generated::add as generated_add;
 
-    // `too_many_arguments` is the only lint the emitted CPU kernels trip, and it
-    // is not a style choice: the arity is the kernel's shape rank plus its
-    // buffers, and the emitter cannot be bent to please a lint without moving
-    // `generated/`, which must regenerate byte for byte. Named rather than blanketed
-    // (`clippy::all`), so the next lint an emitter change trips is reported.
-    #[expect(clippy::too_many_arguments)]
-    mod generated_scale {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../generated/rir/scale/cpu.rs"
-        ));
-    }
+    use rir_generated::scale as generated_scale;
 
     /// The **generated** CPU, not the interpreter: this is the oracle path and
     /// must return the same result on a strided shape.

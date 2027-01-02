@@ -344,12 +344,7 @@ mod tests {
     }
 
     // The generated CPU scan loop compiles and produces the expected result.
-    mod generated {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../generated/rir/cumsum/cpu.rs"
-        ));
-    }
+    use rir_generated::cumsum as generated;
 
     #[test]
     fn parity_of_the_generated_cpu_against_the_reference() {

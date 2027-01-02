@@ -518,19 +518,9 @@ mod tests {
         }
     }
 
-    mod generated_silu {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../generated/rir/unary_silu/cpu.rs"
-        ));
-    }
+    use rir_generated::unary_silu as generated_silu;
 
-    mod generated_gelu_erf {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../generated/rir/unary_gelu_erf/cpu.rs"
-        ));
-    }
+    use rir_generated::unary_gelu_erf as generated_gelu_erf;
 
     /// The **generated** CPU, not the interpreter, on a strided shape.
     #[test]

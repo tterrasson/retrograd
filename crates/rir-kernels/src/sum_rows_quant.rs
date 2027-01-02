@@ -260,21 +260,9 @@ mod tests {
 
     // The **generated** Rust CPU path, including its fused quantized loader and
     // f16_to_f32 conversion, matches the reference.
-    #[expect(dead_code)]
-    mod generated_q8_0 {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../generated/rir/sum_rows_q8_0/cpu.rs"
-        ));
-    }
+    use rir_generated::sum_rows_q8_0 as generated_q8_0;
 
-    #[expect(dead_code)]
-    mod generated_q4_0 {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../generated/rir/sum_rows_q4_0/cpu.rs"
-        ));
-    }
+    use rir_generated::sum_rows_q4_0 as generated_q4_0;
 
     #[test]
     fn parity_of_the_generated_cpu_against_the_reference() {

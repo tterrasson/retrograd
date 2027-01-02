@@ -6,7 +6,10 @@ Rust DSL as a pure tensor SSA graph, then lowered against a hand-written
 Vulkan, MSL for Metal, CUDA) **ahead of time**. The generated files are committed
 under `generated/rir/` and a test fails if regenerating produces any diff.
 
-This document lists what is actually generated.
+Running `cargo run -p rir-gen` also writes `generated/rir/lib.rs`, the crate
+root of `rir-generated`. Each kernel with a `cpu.rs` has a module named after
+its registry entry. The parity tests in `rir-kernels` import these modules
+through a dev-dependency, for example `use rir_generated::mat_mul_naive as generated;`
 
 ## Kernels currently generated
 

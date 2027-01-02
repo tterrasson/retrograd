@@ -263,12 +263,7 @@ mod tests {
         }
     }
 
-    mod generated {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../generated/rir/rms_norm/cpu.rs"
-        ));
-    }
+    use rir_generated::rms_norm as generated;
 
     #[test]
     fn parity_of_the_generated_cpu_against_the_reference() {

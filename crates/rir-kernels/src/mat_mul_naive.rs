@@ -159,12 +159,7 @@ mod tests {
     }
 
     // The generated CPU i/j/k loop nest compiles and is correct.
-    mod generated {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../generated/rir/mat_mul_naive/cpu.rs"
-        ));
-    }
+    use rir_generated::mat_mul_naive as generated;
 
     #[test]
     fn parity_of_the_generated_cpu_against_the_reference() {

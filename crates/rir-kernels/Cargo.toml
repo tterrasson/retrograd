@@ -14,5 +14,8 @@ rir-emit.workspace = true
 # No cycle: rir-lower depends on rir-core alone.
 rir-lower.workspace = true
 
+[dev-dependencies]
+rir-generated.workspace = true
+
 [lints]
 workspace = true

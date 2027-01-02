@@ -23,27 +23,7 @@
 //! for the reason the device lane reads committed files: a stale artifact is one
 //! of the failures worth catching.
 
-/// The committed generated CPU kernel of an F16 band, included for its two
-/// helpers. `add_f16` is the smallest generated file that carries both.
-#[expect(dead_code)]
-mod generated {
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../generated/rir/add_f16/cpu.rs"
-    ));
-
-    // The emitted helpers are private in the file that declares them - an
-    // emitted file exports its kernel and nothing else. Two wrappers in the same
-    // module reach them without the emitter printing one byte differently for a
-    // test's benefit.
-    pub fn widen(h: u16) -> f32 {
-        f16_to_f32(h)
-    }
-
-    pub fn narrow(f: f32) -> u16 {
-        f32_to_f16(f)
-    }
-}
+use rir_generated::add_f16 as generated;
 
 /// Every half, decoded by the three copies, compared **bit for bit**.
 ///
