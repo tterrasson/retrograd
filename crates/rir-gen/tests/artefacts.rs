@@ -67,6 +67,12 @@ fn regenerating_produces_no_diff() {
     let root = committed_dir();
     let kernels = generate_all().expect("generation");
 
+    assert_eq!(
+        std::fs::read_to_string(root.join("lib.rs")).expect("generated CPU library"),
+        cpu_library(&kernels),
+        "stale CPU library - run `cargo run -p rir-gen`"
+    );
+
     // The root itself, not only each kernel directory: a directory left
     // behind by a kernel removed from the registry is exactly the kind of
     // stale generated code this test exists to catch.
@@ -75,8 +81,9 @@ fn regenerating_produces_no_diff() {
         .unwrap_or_else(|e| panic!("{} unreadable: {e}", root.display()))
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         // `perf/` holds the ratio sessions the promotion lane writes, not
-        // generated output; the generator owns everything else under the root.
-        .filter(|name| name != "perf")
+        // generated output; `lib.rs` is the generated crate root, compared
+        // byte for byte above. The generator owns everything else under the root.
+        .filter(|name| name != "perf" && name != "lib.rs")
         .collect();
     assert_eq!(
         on_disk_dirs,

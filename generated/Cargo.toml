@@ -1,0 +1,13 @@
+[package]
+name = "rir-generated"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "RIR - generated CPU kernels for parity tests"
+
+[lib]
+path = "rir/lib.rs"
+
+[lints]
+workspace = true

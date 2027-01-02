@@ -51,6 +51,7 @@ members = [
     "crates/rir-emit",
     "crates/rir-kernels",
     "crates/rir-gen",
+    "generated",
     "crates/rir-runtime",
     "crates/rir-sweep",
     "python/native",
@@ -115,6 +116,7 @@ retrograd-spec = { path = "crates/retrograd-spec", default-features = false }
 retrograd-tools = { path = "crates/retrograd-tools", default-features = false }
 rir-core = { path = "crates/rir-core" }
 rir-emit = { path = "crates/rir-emit" }
+rir-generated = { path = "generated" }
 rir-kernels = { path = "crates/rir-kernels" }
 rir-lower = { path = "crates/rir-lower" }
 rir-runtime = { path = "crates/rir-runtime" }

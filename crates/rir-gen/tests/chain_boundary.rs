@@ -26,6 +26,7 @@ const RIR_CRATES: &[&str] = &[
     "rir-emit",
     "rir-kernels",
     "rir-gen",
+    "rir-generated",
     "rir-runtime",
     "rir-sweep",
 ];

@@ -2427,6 +2427,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rir-generated"
+version = "0.1.0"
+
+[[package]]
 name = "rir-kernels"
 version = "0.1.0"
 dependencies = [
